@@ -196,17 +196,39 @@ private fun SiteIssues(issues: JSONArray?) {
             "yellow" -> DotState.YELLOW
             else -> continue
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Dot(state)
-            Column {
-                Text(
-                    issue.optString("label"),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(issue.optString("message"), style = MaterialTheme.typography.bodySmall)
-            }
+        SiteIssueRow(issue, state)
+    }
+}
+
+@Composable
+private fun SiteIssueRow(issue: JSONObject, state: DotState) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Dot(state)
+        Column {
+            Text(
+                issue.optString("label"),
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Bold
+            )
+            Text(issue.optString("message"), style = MaterialTheme.typography.bodySmall)
         }
+    }
+}
+
+@Composable
+private fun UrgentSiteIssues(issues: JSONArray?) {
+    if (issues == null) return
+    val urgentIssues = (0 until issues.length()).mapNotNull { index ->
+        issues.optJSONObject(index)?.takeIf { it.optString("severity") == "red" }
+    }
+    if (urgentIssues.isEmpty()) return
+
+    Column(
+        modifier = Modifier.fillMaxWidth().border(1.dp, DotRed).padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text("Needs attention", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+        urgentIssues.forEach { issue -> SiteIssueRow(issue, DotState.RED) }
     }
 }
 
@@ -227,6 +249,7 @@ private fun StatusSiteCard(site: StatusSite) {
         if (site.ip.isNotBlank()) {
             Text("IP: ${site.ip}", style = MaterialTheme.typography.bodyMedium)
         }
+        UrgentSiteIssues(site.issues)
         Text("Status", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
         SiteStatusDots(site)
         SiteIssues(site.issues)
