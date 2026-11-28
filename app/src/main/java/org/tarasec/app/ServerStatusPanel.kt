@@ -40,6 +40,7 @@ private data class StatusSite(
     val ip: String,
     val secondsSince: Int?,
     val status: JSONObject,
+    val issues: JSONArray?,
     val local: Boolean = false
 )
 
@@ -172,6 +173,66 @@ private fun SiteStatusDots(site: StatusSite) {
 }
 
 @Composable
+private fun SiteIssues(issues: JSONArray?) {
+    Text("Issues", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+    if (issues == null) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Dot(DotState.YELLOW)
+            Text(
+                "Issue list unavailable from this gateway. Update the gateway (sudo tarasec upgrade) for full status.",
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+        return
+    }
+    if (issues.length() == 0) {
+        Text("✓ No issues detected", color = DotGreen, style = MaterialTheme.typography.bodySmall)
+        return
+    }
+    for (index in 0 until issues.length()) {
+        val issue = issues.optJSONObject(index) ?: continue
+        val state = when (issue.optString("severity")) {
+            "red" -> DotState.RED
+            "yellow" -> DotState.YELLOW
+            else -> continue
+        }
+        SiteIssueRow(issue, state)
+    }
+}
+
+@Composable
+private fun SiteIssueRow(issue: JSONObject, state: DotState) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Dot(state)
+        Column {
+            Text(
+                issue.optString("label"),
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Bold
+            )
+            Text(issue.optString("message"), style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+private fun UrgentSiteIssues(issues: JSONArray?) {
+    if (issues == null) return
+    val urgentIssues = (0 until issues.length()).mapNotNull { index ->
+        issues.optJSONObject(index)?.takeIf { it.optString("severity") == "red" }
+    }
+    if (urgentIssues.isEmpty()) return
+
+    Column(
+        modifier = Modifier.fillMaxWidth().border(1.dp, DotRed).padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text("Needs attention", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+        urgentIssues.forEach { issue -> SiteIssueRow(issue, DotState.RED) }
+    }
+}
+
+@Composable
 private fun StatusSiteCard(site: StatusSite) {
     Column(
         modifier = Modifier
@@ -188,8 +249,10 @@ private fun StatusSiteCard(site: StatusSite) {
         if (site.ip.isNotBlank()) {
             Text("IP: ${site.ip}", style = MaterialTheme.typography.bodyMedium)
         }
+        UrgentSiteIssues(site.issues)
         Text("Status", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
         SiteStatusDots(site)
+        SiteIssues(site.issues)
     }
 }
 
@@ -246,6 +309,7 @@ fun ServerStatusPanel(gatewayBaseUrl: String?, managerAuthenticated: Boolean) {
                     ip = o.optString("ip", ""),
                     secondsSince = if (o.isNull("secondsSince")) null else o.optInt("secondsSince"),
                     status = o.optJSONObject("status") ?: JSONObject(),
+                    issues = o.optJSONArray("issues"),
                     local = local
                 )
                 val parsedLocal = json.optJSONObject("local")?.let { parseSite(it, true) }
