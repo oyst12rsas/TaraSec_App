@@ -927,7 +927,7 @@ private fun TaraSecApp(initialDestination: String?) {
                 } else {
                     Text("Routing · ${installation.name}", style = MaterialTheme.typography.titleLarge)
                     Text("Bulk-route candidates come from the managed server's existing TaraSec traffic table. The standard gateway is not used as traffic evidence.", style = MaterialTheme.typography.bodySmall)
-                    DemoBulkRoutingPanel(baseUrl = "http://100.68.126.0")
+                    DemoBulkRoutingPanel(baseUrl = "http://100.68.126.0", selectedServiceIp = installation.serviceIp)
                 }
             }
 
