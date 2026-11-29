@@ -40,6 +40,14 @@ class SecureLauncherActivity : FragmentActivity() {
                     // challenge still has to be exchanged and verified by the node.
                     val managementReturn = intent?.action == Intent.ACTION_VIEW &&
                         intent?.data?.scheme == "tarasec" && intent?.data?.host == "management-return"
+                    if (!managementReturn && !isTaskRoot) {
+                        // The launcher was opened on top of an existing TaraSec task.
+                        // Authentication unlocks that task; finishing this gate reveals
+                        // the exact screen and in-memory server session underneath it.
+                        finish()
+                        return
+                    }
+
                     val destination = if (managementReturn) MainActivity::class.java else SubscriberHomeActivity::class.java
                     val next = Intent(this@SecureLauncherActivity, destination)
                     if (managementReturn) {
