@@ -1174,9 +1174,9 @@ fun DemoPanel(
         if (showDemo4) {
             TaraSectionCard(
                 title = "Demo 4 · Bulk and assessed routing",
-                subtitle = "Every server must pass traffic assessment before the demo"
+                subtitle = "Uses approved profiles from Server management → Routing"
             ) {
-                DemoBulkRoutingPanel(baseUrl = "http://100.68.126.0")
+                Text("Prepare and approve each managed server under Server management → Routing. Candidates are derived from that server's existing TaraSec traffic table; the standard gateway is only the control point.")
             }
         }
 
