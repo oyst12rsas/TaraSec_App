@@ -14,10 +14,10 @@ import androidx.compose.ui.unit.dp
  Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
   Text("Bulk and assessed routing",style=MaterialTheme.typography.titleMedium)
   Text("Reviewed high-volume destinations use the customer's bulk route. Other traffic is intended for the customer–ISP/SOC VPN. NetBird carries assessment and control metadata only.")
-  Text("Bulk does not mean safe. Each server must first submit a fresh, locally approved traffic assessment.")
+  Text("Bulk does not mean safe. Candidates come from the managed server's existing TaraSec traffic table and are ranked by observation count and recency. Each server needs local approval.")
   val current=status
   when{current==null->Text("Checking every server…");!current.reachable->Text("🔴 Assessment service unavailable: "+current.message,color=MaterialTheme.colorScheme.error);current.servers.isEmpty()->Text("🔴 No servers have submitted an assessment.",color=MaterialTheme.colorScheme.error);else->current.servers.forEach{server->
-   val icon=if(server.ready)"🟢" else "🟠";TaraStatusRow(server.name,icon+" v"+server.version+" · "+server.policyState+" · "+server.flowCount+" flows · "+server.totalBytes+" bytes")
+   val icon=if(server.ready)"🟢" else "🟠";TaraStatusRow(server.name,icon+" v"+server.version+" · "+server.policyState+" · "+server.flowCount+" observations")
    Text("Observed "+server.observedStart+" – "+server.observedEnd,style=MaterialTheme.typography.bodySmall)
    if(server.missing.isNotEmpty())Text("Still required: "+server.missing.joinToString(),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
   }}
