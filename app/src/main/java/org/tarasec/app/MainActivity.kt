@@ -71,7 +71,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class AppPage { UNITS, DEMO, MANAGER, ASSISTANCE, SSH, RESEARCH, SETUP }
+private enum class AppPage { UNITS, DEMO, MANAGER, ASSISTANCE, ROUTING, SSH, RESEARCH, SETUP }
 
 @androidx.compose.runtime.Composable
 private fun TaraSecApp(initialDestination: String?) {
@@ -732,7 +732,7 @@ private fun TaraSecApp(initialDestination: String?) {
             Text("Server status is hidden until fresh Google verification.", style = MaterialTheme.typography.bodySmall)
         }
 
-        if (page in listOf(AppPage.UNITS, AppPage.MANAGER, AppPage.ASSISTANCE, AppPage.SSH, AppPage.SETUP)) {
+        if (page in listOf(AppPage.UNITS, AppPage.MANAGER, AppPage.ASSISTANCE, AppPage.ROUTING, AppPage.SSH, AppPage.SETUP)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(selectedInstallation?.name ?: linkedUnitName.ifBlank { "Node management" },
                     modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
@@ -746,7 +746,7 @@ private fun TaraSecApp(initialDestination: String?) {
                     managerRequest("logout")
                 }) { Text("End management session") }
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(AppPage.UNITS to "Status", AppPage.MANAGER to "AI", AppPage.ASSISTANCE to "Assistance", AppPage.SSH to "SSH").forEach { (target, label) ->
+                    listOf(AppPage.UNITS to "Status", AppPage.MANAGER to "AI", AppPage.ASSISTANCE to "Assistance", AppPage.ROUTING to "Routing", AppPage.SSH to "SSH").forEach { (target, label) ->
                         FilterChip(selected = page == target, onClick = { page = target }, label = { Text(label) })
                     }
                 }
@@ -757,7 +757,7 @@ private fun TaraSecApp(initialDestination: String?) {
 
         val disconnectedInstallation = selectedInstallation?.takeIf {
             !managerAuthenticated && page in listOf(
-                AppPage.UNITS, AppPage.MANAGER, AppPage.ASSISTANCE, AppPage.SSH, AppPage.SETUP
+                AppPage.UNITS, AppPage.MANAGER, AppPage.ASSISTANCE, AppPage.ROUTING, AppPage.SSH, AppPage.SETUP
             )
         }
         if (disconnectedInstallation != null) {
@@ -917,6 +917,17 @@ private fun TaraSecApp(initialDestination: String?) {
                         SshSessionStore.owner(installation.id, "management", managementEntryId),
                         onSessionExpired = { managerAuthenticated = false; managementGrant = null; managementPairing = null; managementBinding = ""; threatStates = emptyMap()
                             managerStatus = "Management authorization expired. Connect again for fresh Google verification." })
+                }
+            }
+
+            AppPage.ROUTING -> {
+                val installation = selectedInstallation
+                if (installation == null) {
+                    Text("Choose a managed server from My units first.")
+                } else {
+                    Text("Routing · ${installation.name}", style = MaterialTheme.typography.titleLarge)
+                    Text("Bulk-route candidates come from the managed server's existing TaraSec traffic table. The standard gateway is not used as traffic evidence.", style = MaterialTheme.typography.bodySmall)
+                    DemoBulkRoutingPanel(baseUrl = "http://100.68.126.0")
                 }
             }
 
