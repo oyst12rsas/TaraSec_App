@@ -30,6 +30,12 @@ private data class AiHistoryItem(
     val assessment: JSONObject
 )
 
+internal fun formatConfidence(raw: Double): String {
+    if (!raw.isFinite()) return "—"
+    val percent = if (raw in 0.0..1.0) raw * 100.0 else raw
+    return String.format("%.0f%%", percent.coerceIn(0.0, 100.0))
+}
+
 @Composable
 fun ManagerAiPanel(
     gatewayBaseUrl: String?,
@@ -145,7 +151,7 @@ fun ManagerAiPanel(
                 val severity = assessment.optInt("event_severity", assessment.optInt("severity", 0))
                 val category = assessment.optString("category", "unknown")
                 val confidenceRaw = assessment.optDouble("confidence", Double.NaN)
-                val confidence = if (confidenceRaw.isNaN()) "—" else String.format("%.0f%%", confidenceRaw * 100.0)
+                val confidence = formatConfidence(confidenceRaw)
                 val summary = assessment.optString("summary", "")
                 val reasoning = assessment.optString("reasoning", "")
                 val action = assessment.optString("recommended_action", "")
