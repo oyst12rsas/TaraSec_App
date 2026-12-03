@@ -1,31 +1,99 @@
 package org.tarasec.app
-import androidx.activity.ComponentActivity
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-@Composable fun DemoBulkRoutingPanel(baseUrl:String,selectedServiceIp:String){
- val activity=LocalContext.current as ComponentActivity
- var status by remember(baseUrl){mutableStateOf<Demo4BulkStatus?>(null)}
- fun refresh(){Thread{val result=DemoBulkRoutingClient.status(baseUrl);activity.runOnUiThread{status=result}}.start()}
- LaunchedEffect(baseUrl){refresh()}
- Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-  Text("Bulk and assessed routing",style=MaterialTheme.typography.titleMedium)
-  Text("Reviewed high-volume destinations use the customer's bulk route. Other traffic is intended for the customer–ISP/SOC VPN. NetBird carries assessment and control metadata only.")
-  Text("Bulk does not mean safe. Candidates come from the managed server's existing TaraSec traffic table and are ranked by observation count and recency. Each server needs local approval.")
-  val current=status
-  val selectedServers=current?.servers?.filter{it.sourceIp==selectedServiceIp}.orEmpty()
-  when{current==null->Text("Checking this server…");!current.reachable->Text("🔴 Assessment service unavailable: "+current.message,color=MaterialTheme.colorScheme.error);selectedServers.isEmpty()->Text("🔴 This managed server has not submitted a traffic-table assessment.",color=MaterialTheme.colorScheme.error);else->selectedServers.forEach{server->
-   val icon=if(server.ready)"🟢" else "🟠";TaraStatusRow(server.name,icon+" v"+server.version+" · "+server.policyState+" · "+server.flowCount+" observations")
-   Text("Observed "+server.observedStart+" – "+server.observedEnd,style=MaterialTheme.typography.bodySmall)
-   if(server.missing.isNotEmpty())Text("Still required: "+server.missing.joinToString(),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
-  }}
-  Button(modifier=Modifier.fillMaxWidth(),onClick={refresh()}){Text("Refresh server assessments")}
-  val selectedReady=selectedServers.singleOrNull()?.ready==true
-  Button(modifier=Modifier.fillMaxWidth(),enabled=selectedReady,onClick={}){Text(if(selectedReady)"Ready for configured ISP/VPN demo" else "This server is not ready for Demo 4")}
-  Text("This preparation screen does not install a VPN, change a default route, or enable a kill switch.",style=MaterialTheme.typography.bodySmall)
-  Text("Legacy Demo 4 remains available for the earlier selective tagged NetBird route.",style=MaterialTheme.typography.bodySmall)
- }
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+@Composable
+fun DemoBulkRoutingPanel(baseUrl: String, selectedServiceIp: String) {
+    var status by remember(baseUrl) { mutableStateOf<Demo4BulkStatus?>(null) }
+    var refresh by remember(baseUrl) { mutableStateOf(0) }
+    var loading by remember(baseUrl) { mutableStateOf(true) }
+
+    LaunchedEffect(baseUrl, refresh) {
+        loading = true
+        status = withContext(Dispatchers.IO) { DemoBulkRoutingClient.status(baseUrl) }
+        loading = false
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Demo 4 policy test", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "A simulated infection uses TaraSec’s standard device state. The gateway must tag " +
+                "the test request and the assessed egress must report the policy decision."
+        )
+
+        Text("Routing readiness", style = MaterialTheme.typography.titleSmall)
+        val current = status
+        val selected = current?.servers?.filter { it.sourceIp == selectedServiceIp }.orEmpty()
+        when {
+            loading -> Text("Checking this server…")
+            current == null || !current.reachable -> Text(
+                "Assessment service unavailable. " + current?.message.orEmpty(),
+                color = MaterialTheme.colorScheme.error
+            )
+            selected.isEmpty() -> Text("This server has no traffic-table assessment.")
+            selected.size > 1 -> Text(
+                "Multiple assessments match this server.",
+                color = MaterialTheme.colorScheme.error
+            )
+            else -> {
+                val server = selected.single()
+                TaraStatusRow(
+                    server.name,
+                    if (server.ready) "Routing ready" else "Routing setup incomplete"
+                )
+                Text(
+                    "Assessment v${server.version} · ${server.policyState} · " +
+                        "${server.flowCount} observations",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                if (server.missing.isNotEmpty()) {
+                    Text(
+                        "Still required: " + server.missing.joinToString { readinessLabel(it) },
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        }
+        Button(
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !loading,
+            onClick = { refresh++ }
+        ) { Text("Refresh readiness") }
+
+        Text("Policy evidence", style = MaterialTheme.typography.titleSmall)
+        TaraStatusRow("Clean request on the main route", "Unverified")
+        TaraStatusRow("Tag on the assessed route", "Unverified")
+        TaraStatusRow("Tag-based block at the assessed egress", "Unverified")
+        TaraStatusRow("Fresh request after clearing infection", "Unverified")
+        Text(
+            "This server API reports routing readiness only. Running the policy test from " +
+                "this screen requires gateway tag observations and an egress policy event " +
+                "matched to the same request.",
+            style = MaterialTheme.typography.bodySmall
+        )
+    }
+}
+
+private fun readinessLabel(code: String): String = when (code) {
+    "fresh_assessment" -> "current traffic assessment"
+    "local_policy_approval" -> "local approval"
+    "customer_vpn" -> "assessed VPN"
+    "fail_closed_policy" -> "fail-closed routing"
+    "netbird_control_plane" -> "NetBird control plane"
+    else -> code.replace('_', ' ')
 }
