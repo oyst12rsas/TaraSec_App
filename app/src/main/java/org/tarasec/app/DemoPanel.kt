@@ -175,6 +175,7 @@ fun DemoPanel(
     var showDemo2 by remember { mutableStateOf(false) }
     var showDemo3 by remember { mutableStateOf(false) }
     var showDemo4 by remember { mutableStateOf(false) }
+    var showLegacyDemo4 by remember { mutableStateOf(false) }
     var showDemo5 by remember { mutableStateOf(false) }
     var partnerNetworkDebug by remember { mutableStateOf("status=not_checked") }
     var message by remember { mutableStateOf("Demo 1 is ready. Expand Demo 2 when you want to run the SSH self-healing scenario.") }
@@ -504,9 +505,9 @@ fun DemoPanel(
     }
 
     val demo1StartupBase = demo1ControlBase()
-    LaunchedEffect(demo1StartupBase, showDemo1, showDemo2, showDemo3, showDemo4, showDemo5,
+    LaunchedEffect(demo1StartupBase, showDemo1, showDemo2, showDemo3, showDemo4, showLegacyDemo4, showDemo5,
         appInForeground, busy) {
-        if (showDemo1 && !showDemo2 && !showDemo3 && !showDemo4 && !showDemo5 &&
+        if (showDemo1 && !showDemo2 && !showDemo3 && !showDemo4 && !showLegacyDemo4 && !showDemo5 &&
             appInForeground && !busy && demo1StartupBase != null &&
             demo1StartupBase !in demo1StartedGateways) {
             // The existing request explicitly sends demo=1. The gateway clears
@@ -1166,14 +1167,31 @@ fun DemoPanel(
         ) {
             Text(
                 (if (showDemo4) "▼ " else "▶ ") +
-                    "Demo 4 · NATed hotspot routing"
+                    "Demo 4 · Bulk and assessed routing"
             )
         }
 
         if (showDemo4) {
             TaraSectionCard(
-                title = "Demo 4 · Tagged route to VPS partner",
-                subtitle = "Normal public path when clean; NetBird path when infected"
+                title = "Demo 4 · Bulk and assessed routing",
+                subtitle = "Uses approved profiles from Server management → Routing"
+            ) {
+                Text("Prepare and approve each managed server under Server management → Routing. Candidates are derived from that server's existing TaraSec traffic table; the standard gateway is only the control point.")
+            }
+        }
+
+        OutlinedButton(
+            modifier = Modifier.fillMaxWidth(),
+            onClick = { showLegacyDemo4 = !showLegacyDemo4 }
+        ) {
+            Text((if (showLegacyDemo4) "▼ " else "▶ ") +
+                "Legacy Demo 4 · selective tagged NetBird route")
+        }
+
+        if (showLegacyDemo4) {
+            TaraSectionCard(
+                title = "Legacy Demo 4 · Tagged route to VPS partner",
+                subtitle = "Preserved selective NetBird routing demonstration"
             ) {
                 DemoRoutingPanel(baseUrl = "http://100.68.126.0", gatewayControlBase = activeControlBase())
             }
