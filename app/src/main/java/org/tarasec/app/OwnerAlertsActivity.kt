@@ -21,6 +21,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,6 +43,10 @@ class OwnerAlertsActivity : ComponentActivity() {
     private var invalidLink by mutableStateOf(false)
     private var status by mutableStateOf("")
     private var version by mutableStateOf(0)
+    /** Open reply dialog: the source, the alert id (0 = new message) and the alert title. */
+    private var replying by mutableStateOf<Triple<AlertSource, Long, String>?>(null)
+    private var replyText by mutableStateOf("")
+    private var sending by mutableStateOf(false)
 
     private val askNotifications =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -97,6 +102,23 @@ class OwnerAlertsActivity : ComponentActivity() {
         }
     }
 
+    private fun send(source: AlertSource, alertId: Long, text: String) {
+        sending = true
+        thread(name = "owner-alerts-reply") {
+            val error = OwnerAlerts.reply(applicationContext, source, alertId, text)
+            runOnUiThread {
+                sending = false
+                if (error == null) {
+                    replying = null
+                    replyText = ""
+                    status = "Sent to ${source.name}. The answer comes here as a new alert, usually within a few minutes."
+                } else {
+                    status = "Not sent: $error"
+                }
+            }
+        }
+    }
+
     @Composable
     private fun Screen() {
         @Suppress("UNUSED_EXPRESSION") version // recompose after checks
@@ -120,13 +142,21 @@ class OwnerAlertsActivity : ComponentActivity() {
                     Column(Modifier.padding(12.dp)) {
                         Text(source.name, style = MaterialTheme.typography.titleMedium)
                         Text(source.url, style = MaterialTheme.typography.bodySmall)
-                        OutlinedButton(onClick = { OwnerAlerts.remove(this@OwnerAlertsActivity, source); version++ }) {
-                            Text("Remove")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { replying = Triple(source, 0L, "") }) { Text("Message") }
+                            OutlinedButton(onClick = { OwnerAlerts.remove(this@OwnerAlertsActivity, source); version++ }) {
+                                Text("Remove")
+                            }
                         }
                     }
                 }
             }
-            if (history.isNotEmpty()) Text("Recent", style = MaterialTheme.typography.titleMedium)
+            if (history.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Recent", style = MaterialTheme.typography.titleMedium)
+                    TextButton(onClick = { OwnerAlerts.clearHistory(this@OwnerAlertsActivity); version++ }) { Text("Clear all") }
+                }
+            }
             history.forEach { alert ->
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp)) {
@@ -134,6 +164,13 @@ class OwnerAlertsActivity : ComponentActivity() {
                         Text("$label · ${alert.source} · ${alert.time}", style = MaterialTheme.typography.labelSmall)
                         Text(alert.title, style = MaterialTheme.typography.titleSmall)
                         Text(alert.text, style = MaterialTheme.typography.bodyMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val source = OwnerAlerts.sourceOf(this@OwnerAlertsActivity, alert)
+                            if (source != null) {
+                                TextButton(onClick = { replying = Triple(source, alert.id, alert.title) }) { Text("Reply") }
+                            }
+                            TextButton(onClick = { OwnerAlerts.dismiss(this@OwnerAlertsActivity, alert); version++ }) { Text("Remove") }
+                        }
                     }
                 }
             }
@@ -146,6 +183,22 @@ class OwnerAlertsActivity : ComponentActivity() {
                     "Only accept this if you just created the link on your own server's dashboard.") },
                 confirmButton = { TextButton(onClick = { confirm(pairing) }) { Text("Add") } },
                 dismissButton = { TextButton(onClick = { pending = null }) { Text("Cancel") } })
+        }
+        replying?.let { (source, alertId, title) ->
+            AlertDialog(
+                onDismissRequest = { if (!sending) replying = null },
+                title = { Text(if (alertId == 0L) "Message to ${source.name}" else "Reply: $title") },
+                text = {
+                    OutlinedTextField(value = replyText, onValueChange = { replyText = it.take(OwnerAlertRules.MAX_REPLY_CHARS) },
+                        modifier = Modifier.fillMaxWidth(), minLines = 3, enabled = !sending,
+                        placeholder = { Text("Write to Claude on ${source.name}") })
+                },
+                confirmButton = {
+                    TextButton(onClick = { send(source, alertId, replyText) }, enabled = !sending && replyText.isNotBlank()) {
+                        Text(if (sending) "Sending…" else "Send")
+                    }
+                },
+                dismissButton = { TextButton(onClick = { replying = null }, enabled = !sending) { Text("Cancel") } })
         }
         if (invalidLink) {
             AlertDialog(

@@ -48,4 +48,16 @@ class OwnerAlertRulesTest {
         assertEquals(listOf(6L, 7L), fresh.map { it.id })
         assertEquals(7L, position)
     }
+
+    @Test fun replyGoesNextToTheFeed() {
+        assertEquals("https://100.68.1.2:8443/notifications/reply", OwnerAlertRules.replyUrl("https://100.68.1.2:8443/notifications"))
+    }
+
+    @Test fun replyBodyTrimsAndLimits() {
+        assertEquals("""{"id":5,"text":"Done"}""", OwnerAlertRules.replyBody(5, "  Done \n"))
+        assertEquals("""{"id":0,"text":"say \"hi\"\nC:\\x \u0001 ok"}""", OwnerAlertRules.replyBody(0, "say \"hi\"\nC:\\x \u0001 ok"))
+        assertNull(OwnerAlertRules.replyBody(0, "   "))
+        assertNull(OwnerAlertRules.replyBody(0, "x".repeat(2001)))
+        assertNull(OwnerAlertRules.replyBody(-1, "x"))
+    }
 }
