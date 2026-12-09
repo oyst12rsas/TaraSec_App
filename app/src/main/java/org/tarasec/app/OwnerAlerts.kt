@@ -111,6 +111,11 @@ object OwnerAlerts {
         schedule(context)
     }
 
+    /** True if this exact link (same server and token) is already set up. */
+    fun isPaired(context: Context, pairing: AlertPairing): Boolean =
+        sources(context).any { it.url == pairing.source.url } &&
+            SecureCredentialStore.get(context, tokenKey(pairing.source)) == pairing.token
+
     fun remove(context: Context, source: AlertSource) {
         saveSources(context, sources(context).filter { it.url != source.url })
         if (sources(context).isEmpty()) {
