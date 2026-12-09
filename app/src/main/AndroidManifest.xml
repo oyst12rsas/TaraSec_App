@@ -9,6 +9,8 @@
         android:name="android.permission.NEARBY_WIFI_DEVICES"
         android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:allowBackup="false"
@@ -45,6 +47,21 @@
                 <data android:scheme="tarasec" android:host="identity" />
             </intent-filter>
         </activity>
+        <activity
+            android:name=".OwnerAlertsActivity"
+            android:exported="true"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="tarasec" android:host="notifications" />
+            </intent-filter>
+        </activity>
+        <service
+            android:name=".OwnerAlertsJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <activity
             android:name=".SecureLauncherActivity"
             android:exported="true">
