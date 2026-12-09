@@ -101,8 +101,14 @@ fun DemoPanel(
     var hotspotGatewayConfig by remember { mutableStateOf<DemoGatewayConfiguration?>(null) }
     var selectedGatewayConfig by remember { mutableStateOf<DemoGatewayConfiguration?>(null) }
     var selectedGatewayFailureCount by remember { mutableStateOf(0) }
-    val directHotspotDetected =
+    // Whether traffic to the endpoints really passes the Wi-Fi hotspot (see Demo1Route).
+    var hotspotRoute by remember { mutableStateOf<HotspotRouteCheck?>(null) }
+    val hotspotReachable =
         hotspotIdentity?.reachable == true || hotspotGatewayConfig?.reachable == true
+    // A hotspot that the demo traffic bypasses is not the demo gateway: use the
+    // VPN-path discovery, which finds the gateway the endpoint actually sees.
+    val directHotspotDetected =
+        hotspotReachable && hotspotRoute?.verdict != Demo1Route.Verdict.BYPASSES_HOTSPOT
     val activeGatewayConfig = when {
         directHotspotDetected && hotspotGatewayConfig?.reachable == true -> hotspotGatewayConfig
         !directHotspotDetected && selectedGatewayConfig?.reachable == true -> selectedGatewayConfig
@@ -318,6 +324,20 @@ fun DemoPanel(
         val newlyDiscoveredBase = routeBase?.takeIf { it != selectedBaseAtStart }
         val vpnGateway = newlyDiscoveredBase?.let { DemoClient.threatStatusBase(it) } ?: polledVpnGateway
         val vpnPhone = newlyDiscoveredBase?.let { DemoClient.localThreatStatusBase(it) } ?: polledVpnPhone
+        // On a hotspot, ask the address the endpoint saw as sender for its
+        // gateway name and compare it with the hotspot's own name.
+        val hotspotName = localConfig?.takeIf { it.reachable }?.gatewayName.orEmpty()
+        val observedGatewayName = if (hotspotName.isNotBlank() && validIpv4(observedIp)) {
+            routeConfig?.takeIf { observedIp == routeIp && it.reachable }?.gatewayName
+                ?: DemoClient.gatewayConfigurationBase("http://$observedIp").takeIf { it.reachable }?.gatewayName
+        } else null
+        val routeCheck = if (hotspotName.isNotBlank()) HotspotRouteCheck(
+            verdict = Demo1Route.verdict(hotspotName, observedGatewayName),
+            hotspotName = hotspotName,
+            observedIp = observedIp,
+            observedGatewayName = observedGatewayName,
+            path = LocalGateway.phonePath(activity)
+        ) else null
 
         activity.runOnUiThread {
             // Ignore a poll that began before a Set CLEAN/INFECTED action.
@@ -365,6 +385,16 @@ fun DemoPanel(
             }
             hotspotIdentity = localIdentity
             hotspotGatewayConfig = localConfig
+            // An unreadable endpoint does not prove the route changed: keep a
+            // known bypass until the endpoint is read again, so the list and
+            // gateway do not flip on a single failed status request.
+            hotspotRoute = when {
+                routeCheck == null -> null
+                routeCheck.verdict == Demo1Route.Verdict.UNVERIFIED &&
+                    hotspotRoute?.verdict == Demo1Route.Verdict.BYPASSES_HOTSPOT ->
+                    hotspotRoute?.copy(path = routeCheck.path)
+                else -> routeCheck
+            }
             if (selectedBaseAtStart == selectedServiceBase && selectedConfig?.reachable == true) {
                 selectedGatewayConfig = selectedConfig
                 selectedGatewayFailureCount = 0
@@ -640,6 +670,17 @@ fun DemoPanel(
                     title = if (basicTarget == null) "Choose an endpoint to start" else "Demo endpoint",
                     subtitle = if (basicTarget == null) "Tap an endpoint button below; the app will find its gateway" else "Tap another endpoint to switch destination"
                 ) {
+                    hotspotRoute?.let { route ->
+                        Demo1Route.warning(route.verdict, route.path, route.hotspotName,
+                            route.observedIp, route.observedGatewayName)
+                    }?.let { warning ->
+                        Text(
+                            "⚠ $warning",
+                            color = MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
                     if (directHotspotDetected) {
                         Text(
                             "Connected directly to a TaraSec hotspot. This hotspot is automatically the demo gateway.",
@@ -1021,6 +1062,10 @@ fun DemoPanel(
                             appendLine()
                             appendLine("[demo_path]")
                             appendLine("mode=" + if (directHotspotActive()) "hotspot" else "vpn")
+                            appendLine("hotspot_route=" + (hotspotRoute?.let {
+                                "${it.verdict} hotspot=${it.hotspotName} observed_ip=${it.observedIp.ifBlank { "unknown" }} " +
+                                    "observed_gateway=${it.observedGatewayName ?: "unknown"} vpn=${it.path.vpnActive} mobile_data=${it.path.mobileDataDefault}"
+                            } ?: "no hotspot"))
                             appendLine("derived_gateway=" + (if (verifiedDemo1GatewayIp.isNotBlank()) selectedGatewayName else "unverified"))
                             appendLine("gateway_address=" + configuredServiceIp)
                             appendLine("verified_gateway_address=" + verifiedDemo1GatewayIp.ifBlank { "unverified" })
@@ -1207,3 +1252,12 @@ fun DemoPanel(
         Text(message, style = MaterialTheme.typography.bodySmall)
     }
 }
+
+/** Result of checking whether Demo 1 traffic passes the Wi-Fi hotspot. */
+data class HotspotRouteCheck(
+    val verdict: Demo1Route.Verdict,
+    val hotspotName: String,
+    val observedIp: String,
+    val observedGatewayName: String?,
+    val path: Demo1Route.PhonePath
+)
