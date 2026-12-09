@@ -51,19 +51,29 @@ class OwnerAlertsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         OwnerAlerts.ensureChannel(this)
-        handle(intent)
+        // A recreated activity (rotation, permission prompt, process restore) still carries the
+        // original pairing link; handling it again would ask to add the same source a second time.
+        if (savedInstanceState == null) handle(intent)
         setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { Screen() } } }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handle(intent)
     }
 
     private fun handle(intent: Intent?) {
         val link = intent?.data?.toString() ?: return
-        pending = OwnerAlertRules.parsePairLink(link)
-        invalidLink = pending == null
+        intent.data = null  // consumed: never offer the same link twice
+        val pairing = OwnerAlertRules.parsePairLink(link)
+        invalidLink = pairing == null
+        if (pairing != null && OwnerAlerts.isPaired(this, pairing)) {
+            // Re-adding would also reset the read position and skip unread alerts.
+            status = "Already receiving alerts from ${pairing.source.name}."
+            return
+        }
+        pending = pairing
     }
 
     private fun confirm(pairing: AlertPairing) {
