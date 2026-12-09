@@ -33,11 +33,14 @@ import javax.net.ssl.X509TrustManager
  * signed-in dashboard. It carries the feed URL, a device token and the SHA-256
  * pin of the server certificate, so a self-signed NetBird ingress is trusted
  * for this feed only.
+ *
+ * The owner can answer an alert, or write a new message, from the list:
+ * POST <feed>/reply with {"id": alert id or 0, "text": "..."}, same token and pin.
  */
 data class AlertSource(val name: String, val url: String, val pin: String, val lastId: Long = 0)
 
 data class OwnerAlert(val id: Long, val time: String, val level: String, val title: String, val text: String,
-                      val source: String = "")
+                      val source: String = "", val sourceUrl: String = "")
 
 data class AlertPairing(val source: AlertSource, val token: String)
 
@@ -64,6 +67,34 @@ object OwnerAlertRules {
         val pin = params["pin"]?.takeIf { PIN.matches(it) } ?: return null
         val name = params["name"]?.takeIf { NAME.matches(it) } ?: feed.host
         return AlertPairing(AlertSource(name, url, pin), token)
+    }
+
+    const val MAX_REPLY_CHARS = 2000
+
+    fun replyUrl(feedUrl: String) = "$feedUrl/reply"
+
+    /** The reply request body, or null if the text cannot be sent. */
+    fun replyBody(alertId: Long, text: String): String? {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() || trimmed.length > MAX_REPLY_CHARS || alertId < 0) return null
+        return "{\"id\":$alertId,\"text\":${jsonString(trimmed)}}"
+    }
+
+    /** JSON string literal; plain Kotlin so it runs in JVM unit tests (android org.json is a stub there). */
+    fun jsonString(value: String): String = buildString {
+        append('"')
+        value.forEach { c ->
+            when {
+                c == '"' -> append("\\\"")
+                c == '\\' -> append("\\\\")
+                c == '\n' -> append("\\n")
+                c == '\r' -> append("\\r")
+                c == '\t' -> append("\\t")
+                c < ' ' -> append("\\u%04x".format(c.code))
+                else -> append(c)
+            }
+        }
+        append('"')
     }
 
     fun pinOf(certificateDer: ByteArray): String =
@@ -128,16 +159,29 @@ object OwnerAlerts {
         return (0 until array.length()).map { i ->
             val o = array.getJSONObject(i)
             OwnerAlert(o.getLong("id"), o.getString("time"), o.getString("level"), o.getString("title"),
-                o.getString("text"), o.optString("source"))
+                o.getString("text"), o.optString("source"), o.optString("sourceUrl"))
         }
     }
 
-    private fun remember(context: Context, alerts: List<OwnerAlert>) {
-        val all = (alerts.reversed() + history(context)).take(HISTORY)
+    private fun remember(context: Context, alerts: List<OwnerAlert>) = saveHistory(context, alerts.reversed() + history(context))
+
+    /** Removes one alert from the list on this phone. */
+    fun dismiss(context: Context, alert: OwnerAlert) =
+        saveHistory(context, history(context).filterNot { it.id == alert.id && it.source == alert.source })
+
+    fun clearHistory(context: Context) = saveHistory(context, emptyList())
+
+    /** The paired source an alert came from (older entries only have its name). */
+    fun sourceOf(context: Context, alert: OwnerAlert): AlertSource? = sources(context).let { all ->
+        all.firstOrNull { alert.sourceUrl.isNotEmpty() && it.url == alert.sourceUrl } ?: all.firstOrNull { it.name == alert.source }
+    }
+
+    private fun saveHistory(context: Context, alerts: List<OwnerAlert>) {
+        val all = alerts.take(HISTORY)
         val array = JSONArray()
         all.forEach {
             array.put(JSONObject().put("id", it.id).put("time", it.time).put("level", it.level)
-                .put("title", it.title).put("text", it.text).put("source", it.source))
+                .put("title", it.title).put("text", it.text).put("source", it.source).put("sourceUrl", it.sourceUrl))
         }
         prefs(context).edit().putString("history", array.toString()).apply()
     }
@@ -166,7 +210,7 @@ object OwnerAlerts {
                 val alerts = (0 until items.length()).map { i ->
                     val o = items.getJSONObject(i)
                     OwnerAlert(o.getLong("id"), o.optString("time"), o.optString("level", "info"),
-                        o.optString("title"), o.optString("text"), source.name)
+                        o.optString("title"), o.optString("text"), source.name, source.url)
                 }
                 val latest = body.optLong("latest", 0)
                 if (source.lastId < 0) {
@@ -193,7 +237,48 @@ object OwnerAlerts {
         return results
     }
 
+    /** Sends an owner message to a source. alertId 0 = not a reply to an alert. Returns null on success,
+     *  else a short error. Runs network I/O: call off the main thread. */
+    fun reply(context: Context, source: AlertSource, alertId: Long, text: String): String? {
+        val body = OwnerAlertRules.replyBody(alertId, text) ?: return "Message is empty or too long"
+        val token = SecureCredentialStore.get(context, tokenKey(source)) ?: return "Token missing, pair again"
+        return try {
+            val connection = open(source, OwnerAlertRules.replyUrl(source.url), token)
+            try {
+                connection.requestMethod = "POST"
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json")
+                connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                when (val code = connection.responseCode) {
+                    200 -> null
+                    401 -> "Not authorized, pair again"
+                    429 -> "Too many messages, try again later"
+                    else -> "HTTP $code"
+                }
+            } finally {
+                connection.disconnect()
+            }
+        } catch (e: Exception) {
+            e.message ?: e.javaClass.simpleName
+        }
+    }
+
     private fun fetch(source: AlertSource, token: String, after: Long): JSONObject {
+        val connection = open(source, source.url + "?after=" + after, token)
+        try {
+            val code = connection.responseCode
+            if (code == 401) throw IllegalStateException("not authorized, pair again")
+            if (code != 200) throw IllegalStateException("HTTP $code")
+            val text = connection.inputStream.use { it.readBytes() }
+            if (text.size > 512 * 1024) throw IllegalStateException("reply too large")
+            return JSONObject(String(text, Charsets.UTF_8))
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /** A connection that trusts only the source's pinned certificate. */
+    private fun open(source: AlertSource, url: String, token: String): HttpsURLConnection {
         val trust = object : X509TrustManager {
             override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) =
                 throw java.security.cert.CertificateException("Client certificates are not used")
@@ -205,7 +290,7 @@ object OwnerAlerts {
             override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
         }
         val ssl = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
-        val connection = java.net.URL(source.url + "?after=" + after).openConnection() as HttpsURLConnection
+        val connection = java.net.URL(url).openConnection() as HttpsURLConnection
         connection.sslSocketFactory = ssl.socketFactory
         // The pinned certificate identifies the server; the trust manager has already enforced it.
         connection.hostnameVerifier = javax.net.ssl.HostnameVerifier { _, _ -> true }
@@ -213,16 +298,7 @@ object OwnerAlerts {
         connection.connectTimeout = 15_000
         connection.readTimeout = 20_000
         connection.setRequestProperty("Authorization", "Bearer $token")
-        try {
-            val code = connection.responseCode
-            if (code == 401) throw IllegalStateException("not authorized, pair again")
-            if (code != 200) throw IllegalStateException("HTTP $code")
-            val text = connection.inputStream.use { it.readBytes() }
-            if (text.size > 512 * 1024) throw IllegalStateException("reply too large")
-            return JSONObject(String(text, Charsets.UTF_8))
-        } finally {
-            connection.disconnect()
-        }
+        return connection
     }
 
     // ---- notifications -------------------------------------------------------------------------
