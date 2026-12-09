@@ -124,6 +124,16 @@ fun TaraHamburgerMenu(onSelect: (TaraMenuDestination) -> Unit) {
                     }
                 )
             }
+            // Only owners who have paired a server get alerts, so only they see the entry.
+            if (OwnerAlerts.sources(context).isNotEmpty()) {
+                DropdownMenuItem(
+                    text = { Text("Alerts") },
+                    onClick = {
+                        expanded = false
+                        context.startActivity(Intent(context, OwnerAlertsActivity::class.java))
+                    }
+                )
+            }
             DropdownMenuItem(
                 text = { Text("About Us") },
                 onClick = {
