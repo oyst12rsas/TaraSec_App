@@ -219,6 +219,7 @@ fun ServerStatusPanel(gatewayBaseUrl: String?, managerAuthenticated: Boolean) {
     var loading by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("Server status not loaded") }
     var localSite by remember { mutableStateOf<StatusSite?>(null) }
+    var aiStatus by remember { mutableStateOf<AiServerStatus?>(null) }
     var units by remember { mutableStateOf<List<ActiveUnit>>(emptyList()) }
     var sshLogins by remember { mutableStateOf<JSONObject?>(null) }
     var loadedBase by remember { mutableStateOf<String?>(null) }
@@ -249,6 +250,7 @@ fun ServerStatusPanel(gatewayBaseUrl: String?, managerAuthenticated: Boolean) {
                     local = local
                 )
                 val parsedLocal = json.optJSONObject("local")?.let { parseSite(it, true) }
+                val parsedAi = AiServerStatusRules.parse(json.optJSONObject("local"))
                 // Require both gateway-observed source and a current address on this
                 // phone. A shared NAT/VPN relay address must not identify a device.
                 val requestSourceIp = json.optString("requestSourceIp").removePrefix("::ffff:")
@@ -272,6 +274,7 @@ fun ServerStatusPanel(gatewayBaseUrl: String?, managerAuthenticated: Boolean) {
                 activity.runOnUiThread {
                     sshLogins = json.optJSONObject("sshLogins")
                     localSite = parsedLocal
+                    aiStatus = parsedAi
                     units = parsedUnits
                     loadedBase = base
                     message = "Updated"
@@ -292,6 +295,7 @@ fun ServerStatusPanel(gatewayBaseUrl: String?, managerAuthenticated: Boolean) {
         if (gatewayBaseUrl != loadedBase) {
             sshLogins = null
             localSite = null
+            aiStatus = null
             units = emptyList()
             loadedBase = gatewayBaseUrl
         }
@@ -317,6 +321,7 @@ fun ServerStatusPanel(gatewayBaseUrl: String?, managerAuthenticated: Boolean) {
         } else {
             allSites.forEach { site -> StatusSiteCard(site) }
         }
+        aiStatus?.let { AiServerStatusCard(it) }
 
         Text(
             "Green: within expected range. Yellow: warning or missing data. Red: needs attention. These indicators describe service health; they do not prove infection. Ages are seconds; update counts and SQL threads are counts; memory is free/total.",
