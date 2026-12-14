@@ -37,9 +37,13 @@ class MyUnitsActivity : ComponentActivity() {
         intent.removeExtra(UNIT_IDENTITY_CODE_EXTRA)
     }
 
+    private fun openServer(server: ManagedServer) =
+        startActivity(Intent(this,ManagedServerActivity::class.java).putExtra(MANAGED_SERVER_URL_EXTRA,server.url))
+
     @Composable
     private fun MyUnitsScreen(version: Int) {
         val installations = remember(version) { InstallationStore.load(this) }
+        var servers by remember(version) { mutableStateOf(ManagedServers.load(this)) }
         val provider = remember(version) { ServiceDiscovery.selected(this) }
         val accountId = remember(version) { MyUnitsClient.accountId(this) }
         val signedIn = remember(version) { SubscriberAccountClient.storedToken(this) != null }
@@ -110,7 +114,17 @@ class MyUnitsActivity : ComponentActivity() {
                 TextButton(onClick={ finish() }) { Text("Back") }
             }
             Text("Your nodes and installations, with the access granted to your account.")
-            Button(enabled=!busy && !accountBusy,onClick={showAdd=true}) { Text("Link a node") }
+            Button(enabled=!busy && !accountBusy,onClick={showAdd=true}) { Text("Add a unit or server") }
+            if(servers.isNotEmpty()) Text("Servers",style=MaterialTheme.typography.titleMedium)
+            servers.forEach { server ->
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Text(server.name,style=MaterialTheme.typography.titleMedium)
+                        Text(server.url,style=MaterialTheme.typography.bodySmall)
+                        Button(enabled=!busy && !accountBusy,onClick={openServer(server)}) { Text("Manage") }
+                    }
+                }
+            }
             if(standaloneInstallations.isNotEmpty()) Text("Managed installations",style=MaterialTheme.typography.titleMedium)
             standaloneInstallations.forEach { installation ->
                 Card(Modifier.fillMaxWidth()) {
@@ -150,6 +164,10 @@ class MyUnitsActivity : ComponentActivity() {
                                         val result=MyUnitsClient.sync(this@MyUnitsActivity,currentAccount,input)
                                         runOnUiThread { units=result; statuses=emptyMap(); errors=emptyMap(); showAdd=false }
                                     }
+                                },
+                                onServerAdded={ added ->
+                                    servers=ManagedServers.load(this@MyUnitsActivity); gateway=""; showAdd=false; message="Connected to ${added.name}."
+                                    openServer(added)
                                 }
                             )
                             if(signedIn && accountId!=null) {
@@ -172,7 +190,7 @@ class MyUnitsActivity : ComponentActivity() {
             }
             Text(message)
             if(units.isNotEmpty()) Text("Linked nodes",style=MaterialTheme.typography.titleMedium)
-            if(units.isEmpty() && installations.isEmpty() && !showAdd) Text("No units added yet. Tap Link a node to get started.")
+            if(units.isEmpty() && installations.isEmpty() && servers.isEmpty() && !showAdd) Text("No units added yet. Tap Add a unit or server to get started.")
             units.forEach { unit ->
                 val managed = SecureCredentialStore.get(this@MyUnitsActivity,
                     provider.key("manager-installation:$accountId:${unit.key}"))

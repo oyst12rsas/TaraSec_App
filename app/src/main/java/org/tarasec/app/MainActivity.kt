@@ -262,7 +262,7 @@ private fun TaraSecApp(initialDestination: String?) {
                     if (body.isBlank()) JSONObject() else JSONObject(body)
                 } catch (_: Exception) {
                     throw IllegalStateException(
-                        if (code == 404) "The server answers, but has no TaraSec management service at this address. Special servers such as the AI server are under Alerts."
+                        if (code == 404) "The server answers, but has no TaraSec management service at this address. Add special servers, such as the AI server, under My units."
                         else "Installation returned an unexpected response (HTTP $code). Check its management address and service.")
                 }
                 if (code !in 200..299 || !json.optBoolean("ok", false)) {
