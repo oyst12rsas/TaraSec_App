@@ -35,6 +35,14 @@ class ConnectionProblemTest {
         assertTrue(explain(ConnectException("Connection refused")).contains("reachable"))
     }
 
+    /** The shape Android's HTTP client gives: the reason is only in the cause. */
+    @Test fun refusedIsFoundInsideAndroidsError() {
+        val error = ConnectException("Failed to connect to /100.68.1.2:80")
+        error.initCause(ConnectException("failed to connect to /100.68.1.2 (port 80): connect failed: ECONNREFUSED (Connection refused)"))
+        assertTrue(explain(error).contains("reachable"))
+        assertTrue(explain(ConnectException("Failed to connect to /100.68.1.2:80")).contains("No answer"))
+    }
+
     @Test fun offline() = assertEquals("This phone has no network connection.", explain(timeout, online = false, vpn = false))
 
     @Test fun serverRepliesKeepTheirOwnMessage() {
