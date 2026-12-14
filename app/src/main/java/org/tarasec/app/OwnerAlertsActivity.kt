@@ -42,6 +42,7 @@ class OwnerAlertsActivity : ComponentActivity() {
     private var invalidLink by mutableStateOf(false)
     private var status by mutableStateOf("")
     private var version by mutableStateOf(0)
+    private var servers by mutableStateOf<Map<String, ServerStatus>>(emptyMap())
 
     private val askNotifications =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -90,7 +91,11 @@ class OwnerAlertsActivity : ComponentActivity() {
         status = "Checking…"
         thread(name = "owner-alerts-now") {
             val lines = OwnerAlerts.checkAll(applicationContext)
+            val found = OwnerAlerts.sources(applicationContext).mapNotNull { source ->
+                OwnerAlerts.serverStatus(applicationContext, source)?.let { source.url to it }
+            }.toMap()
             runOnUiThread {
+                servers = found
                 status = lines.joinToString("\n").ifEmpty { "No alert sources yet." }
                 version++
             }
@@ -113,13 +118,14 @@ class OwnerAlertsActivity : ComponentActivity() {
             }
             if (sources.isEmpty()) {
                 Text("No sources yet. On the phone, open the server's dashboard pairing page " +
-                    "(for the AI server: /dashboard/pair) and tap \"Open in TaraSec app\".")
+                    "(for the AI server: /dashboard/pair; for other servers: the page shown by sudo tarasec-server pair) and tap \"Open in TaraSec app\".")
             }
             sources.forEach { source ->
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp)) {
                         Text(source.name, style = MaterialTheme.typography.titleMedium)
                         Text(source.url, style = MaterialTheme.typography.bodySmall)
+                        servers[source.url]?.let { ServerStatusSummary(it) }
                         OutlinedButton(onClick = { OwnerAlerts.remove(this@OwnerAlertsActivity, source); version++ }) {
                             Text("Remove")
                         }
