@@ -40,7 +40,7 @@ fun GatewayManagementPanel(baseUrl: String) {
             } catch (e: Exception) {
                 activity.runOnUiThread {
                     status = null
-                    message = e.message ?: "Gateway management request failed"
+                    message = ConnectionProblem.message(activity, e, baseUrl, "Gateway management request failed")
                     loading = false
                 }
             }

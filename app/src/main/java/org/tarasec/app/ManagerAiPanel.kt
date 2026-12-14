@@ -118,7 +118,7 @@ fun ManagerAiPanel(
                 }
             } catch (e: Exception) {
                 activity.runOnUiThread {
-                    status = e.message ?: "AI assessment request failed"
+                    status = ConnectionProblem.message(activity, e, base, "AI assessment request failed")
                     loading = false
                     loadedOnce = true
                     loadedBaseUrl = base

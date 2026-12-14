@@ -279,7 +279,7 @@ fun ServerStatusPanel(gatewayBaseUrl: String?, managerAuthenticated: Boolean) {
                 }
             } catch (e: Exception) {
                 activity.runOnUiThread {
-                    message = "Status unavailable: ${e.message}"
+                    message = "Status unavailable: ${ConnectionProblem.message(activity, e, base, e.javaClass.simpleName)}"
                     loading = false
                 }
             } finally {
