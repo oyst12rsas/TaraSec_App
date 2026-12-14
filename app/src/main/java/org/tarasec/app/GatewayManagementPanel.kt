@@ -22,25 +22,25 @@ import androidx.compose.ui.unit.dp
 fun GatewayManagementPanel(baseUrl: String) {
     val activity = LocalContext.current as Activity
     var status by remember(baseUrl) { mutableStateOf<ManagedGatewayStatus?>(null) }
-    var message by remember(baseUrl) { mutableStateOf("Gateway management status not loaded") }
+    var message by remember(baseUrl) { mutableStateOf("Management status not loaded") }
     var loading by remember(baseUrl) { mutableStateOf(false) }
 
     fun refresh() {
         if (loading) return
         loading = true
-        message = "Loading gateway management status..."
+        message = "Loading management status..."
         Thread {
             try {
                 val result = GatewayManagerClient.status(baseUrl)
                 activity.runOnUiThread {
                     status = result
-                    message = if (result.reachable) "Gateway is reachable." else "Gateway reported itself unavailable."
+                    message = if (result.reachable) "Server is reachable." else "Server reported itself unavailable."
                     loading = false
                 }
             } catch (e: Exception) {
                 activity.runOnUiThread {
                     status = null
-                    message = ConnectionProblem.message(activity, e, baseUrl, "Gateway management request failed")
+                    message = ConnectionProblem.message(activity, e, baseUrl, "Management request failed")
                     loading = false
                 }
             }
@@ -52,15 +52,15 @@ fun GatewayManagementPanel(baseUrl: String) {
     }
 
     TaraSectionCard(
-        title = "Gateway management",
-        subtitle = "Capabilities are discovered from this gateway. Features that are not available stay out of the normal app workflow."
+        title = "Server management",
+        subtitle = "Capabilities are discovered from this server. Features that are not available stay out of the normal app workflow."
     ) {
         Text(baseUrl, style = MaterialTheme.typography.bodySmall)
         status?.let { gateway ->
-            TaraStatusRow("Gateway", gateway.name)
+            TaraStatusRow("Server", gateway.name)
             TaraStatusRow("Reachable", if (gateway.reachable) "Yes" else "No")
             if (gateway.managerEmail.isNotBlank()) TaraStatusRow("Manager", gateway.managerEmail)
-            if (gateway.serverTime.isNotBlank()) TaraStatusRow("Gateway time", gateway.serverTime)
+            if (gateway.serverTime.isNotBlank()) TaraStatusRow("Server time", gateway.serverTime)
 
             val available = buildList {
                 if (gateway.status) add("status")
@@ -80,13 +80,13 @@ fun GatewayManagementPanel(baseUrl: String) {
                 if (!gateway.notifications) add("remote notifications")
             }
             if (unavailable.isNotEmpty()) {
-                Text("Not advertised by gateway: ${unavailable.joinToString()}", style = MaterialTheme.typography.bodySmall)
+                Text("Not offered by this server: ${unavailable.joinToString()}", style = MaterialTheme.typography.bodySmall)
             }
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             Button(enabled = !loading, onClick = { refresh() }) {
-                Text(if (loading) "Refreshing..." else "Refresh gateway")
+                Text(if (loading) "Refreshing..." else "Refresh")
             }
         }
         Text(message, style = MaterialTheme.typography.bodySmall)

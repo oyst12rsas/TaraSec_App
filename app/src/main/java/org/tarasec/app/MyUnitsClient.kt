@@ -50,7 +50,7 @@ object MyUnitsClient {
 
     private fun request(context: Context, url: String, body: String? = null, subscriber: String? = null, unitToken: String? = null, publicDiscovery: Boolean = false): JSONObject {
         val endpoint = URL(url)
-        val service = if (subscriber != null) "Identity service" else "Gateway"
+        val service = if (subscriber != null) "Identity service" else "Server"
         val origin = "${endpoint.protocol}://${endpoint.host}${if (endpoint.port == -1) "" else ":${endpoint.port}"}"
         require(!publicDiscovery || (body == null && subscriber == null && unitToken == null && endpoint.path == "/script/unitGatewayLink.php")) { "Public discovery cannot carry credentials" }
         require(subscriber == null || endpoint.protocol == "https") { "Account credentials require HTTPS" }
@@ -66,8 +66,9 @@ object MyUnitsClient {
             }
             val code = c.responseCode
             if (code == 401 || code == 403) throw IllegalStateException("Authorization expired, revoked or unavailable. Sign in with Google and sync again.")
-            if (code == 404 || code == 405) throw IllegalStateException("This gateway does not provide the required unit API. Ask its operator to upgrade it.")
+            if (code == 404 || code == 405) throw IllegalStateException("This server does not offer app linking.")
             if (code == 429) throw IllegalStateException("Too many sync requests. Retry in a minute.")
+            if (code in 300..399) throw ConnectionProblem.redirect(url, c.getHeaderField("Location"), code)
             if (code !in 200..299) throw IllegalStateException("Service unavailable (HTTP $code). Status is unknown.")
             val raw = c.inputStream.bufferedReader().use { it.readText() }
             val json = try { JSONObject(raw) } catch (_: Exception) { throw IllegalStateException("The service returned an unsupported reply. Status is unknown.") }

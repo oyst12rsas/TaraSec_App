@@ -45,4 +45,20 @@ class ConnectionProblemTest {
         for (host in listOf("100.64.0.1", "100.127.255.1", "flowise.netbird.selfhosted")) assertTrue(host, ConnectionProblem.isVpnAddress(host))
         for (host in listOf("100.63.0.1", "100.128.0.1", "10.0.0.1", "tarasec.org", "")) assertFalse(host, ConnectionProblem.isVpnAddress(host))
     }
+
+    @Test fun hotspotSignInPageIsNotBlamedOnTheServer() {
+        val url = "http://100.68.1.2/script/unitGatewayLink.php"
+        for (to in listOf("http://192.168.50.1:2050/opennds_preauth/?fas=abc", "http://status.client/", "https://login.example/", null)) {
+            val e = ConnectionProblem.redirect(url, to, 307)
+            assertEquals("$to", to != null, e is NetworkSignInRequired)
+        }
+        // The hotspot's own address was entered.
+        assertTrue(ConnectionProblem.redirect("http://192.168.50.1/script/unitGatewayLink.php", "http://192.168.50.1:2050/x", 307) is NetworkSignInRequired)
+    }
+
+    @Test fun serverThatRequiresHttpsSaysSo() {
+        val e = ConnectionProblem.redirect("http://100.68.1.2/script/x.php", "https://100.68.1.2/script/x.php", 301)
+        assertFalse(e is NetworkSignInRequired)
+        assertTrue(e.message.orEmpty().contains("https://100.68.1.2"))
+    }
 }

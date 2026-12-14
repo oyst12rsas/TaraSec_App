@@ -107,6 +107,22 @@ object InstallationStore {
             .edit().putString(KEY_ITEMS, arr.toString()).apply()
     }
 
+    // Servers where management was requested by address and is not approved yet.
+    private const val KEY_PENDING = "pending_addresses"
+
+    fun pendingKey(base: String) = "pending-manager-registration:address:$base"
+
+    fun pendingAddresses(context: Context): List<String> {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return prefs.getStringSet(KEY_PENDING, emptySet()).orEmpty()
+            .filter { SecureCredentialStore.get(context, pendingKey(it)) != null }.sorted()
+    }
+
+    fun addPending(context: Context, base: String) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        prefs.edit().putStringSet(KEY_PENDING, prefs.getStringSet(KEY_PENDING, emptySet()).orEmpty() + base).apply()
+    }
+
     fun normaliseBaseUrl(value: String): String {
         var v = value.trim().trimEnd('/')
         if (v.isBlank()) return ""

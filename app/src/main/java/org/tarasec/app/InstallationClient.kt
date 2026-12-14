@@ -45,6 +45,24 @@ object InstallationClient {
         }
     }
 
+    /** True if a full TaraSec server answers here, gateway or not: they all have this API. Sends no credentials. */
+    fun isTaraSecServer(baseUrl: String): Boolean {
+        val c = URL("${baseUrl.trimEnd('/')}/script/managerAuth.php?action=session").openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = 5000
+            c.readTimeout = 8000
+            c.useCaches = false
+            c.instanceFollowRedirects = false
+            if (c.responseCode != 200) return false
+            val json = readJson(c)
+            return json.optBoolean("ok", false) && json.has("authenticated") && json.has("manager")
+        } catch (_: Exception) {
+            return false
+        } finally {
+            c.disconnect()
+        }
+    }
+
     fun sessionActive(baseUrl: String): Boolean {
         val c = URL("${baseUrl.trimEnd('/')}/script/managerAuth.php?action=session").openConnection() as HttpURLConnection
         try {

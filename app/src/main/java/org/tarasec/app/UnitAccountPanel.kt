@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.net.URI
 
 const val UNIT_IDENTITY_CODE_EXTRA = "org.tarasec.app.UNIT_IDENTITY_CODE"
 
@@ -32,7 +33,9 @@ fun UnitAccountPanel(
     onAccountChanged: () -> Unit,
     externalBusy: Boolean,
     onWorkingChanged: (Boolean) -> Unit,
-    onAddLinkedNodes: () -> Unit
+    onAddLinkedNodes: () -> Unit,
+    onServerAdded: (ManagedServer) -> Unit,
+    onTaraSecServer: (String) -> Unit
 ) {
     var services by remember(version) { mutableStateOf(ServiceDiscovery.selected(context)) }
     var working by remember { mutableStateOf(false) }
@@ -42,6 +45,10 @@ fun UnitAccountPanel(
     var approvalUrl by rememberSaveable(MyUnitsClient.accountId(context),services.identity,gateway) { mutableStateOf("") }
     var confirmationCode by rememberSaveable(MyUnitsClient.accountId(context),services.identity,gateway) { mutableStateOf("") }
     var advanced by remember { mutableStateOf(false) }
+    // Set when the address belongs to a special server: one that does not run TaraSec (AI, mail, log archive).
+    var server by remember(gateway) { mutableStateOf<ManagedServerTarget?>(null) }
+    var serverName by remember(gateway) { mutableStateOf("") }
+    var serverCode by remember(gateway) { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val signedIn = remember(version) { SubscriberAccountClient.storedToken(context) != null && MyUnitsClient.accountId(context) != null }
@@ -74,25 +81,65 @@ fun UnitAccountPanel(
     }
 
     Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-        Text("Link a node", style=MaterialTheme.typography.titleMedium)
+        Text("Add a unit or server", style=MaterialTheme.typography.titleMedium)
         OutlinedTextField(value=gateway, onValueChange=onGatewayChanged,
-            label={Text("Node IP address")},
+            label={Text("IP address")},
             placeholder={if(gatewayExample.isNotBlank()) Text(gatewayExample)},
-            supportingText={Text(if(gatewayExample.isNotBlank()) "Detected gateway: $gatewayExample" else gatewayHint)},
+            supportingText={Text(if(gatewayExample.isNotBlank()) "You are connected through $gatewayExample" else gatewayHint)},
             enabled=!working && !externalBusy, singleLine=true, modifier=Modifier.fillMaxWidth())
+        val special=server
         when {
+            special != null -> {
+                Text("$serverName does not run TaraSec itself, but can be connected. Run this on the server and enter the code it shows: sudo tarasec-server pair")
+                OutlinedTextField(value=serverCode,onValueChange={serverCode=it.take(40)},label={Text("Code")},
+                    placeholder={Text("ABCD-EFGH-2345-WXYZ")},enabled=!working && !externalBusy,singleLine=true,modifier=Modifier.fillMaxWidth())
+                Button(enabled=!working && !externalBusy && serverCode.isNotBlank(),onClick={
+                    val code=serverCode
+                    var added: ManagedServer?=null
+                    accountTask(onSuccess={added?.let(onServerAdded)}) {
+                        added=ManagedServers.connect(context,special,code)
+                        ""
+                    }
+                }) { Text(if(working) "Connecting…" else "Connect") }
+            }
             checkedGateway != gateway || checkedProvider != services.identity || gateway.isBlank() -> {
                 Button(enabled=!working && !externalBusy && gateway.isNotBlank(), onClick={
                     val input=gateway
-                    accountTask(onSuccess={checkedGateway=input}) {
-                        val meta=MyUnitsClient.gatewayMetadata(context,input)
-                        val found=ServiceDiscovery.parse(meta.getJSONObject("account_services"))
+                    var found: Pair<ManagedServerTarget,String>?=null
+                    var fullServer: String?=null
+                    accountTask(onSuccess={
+                        val match=found
+                        val direct=fullServer
+                        if(direct!=null) onTaraSecServer(direct)
+                        else if(match==null) checkedGateway=input
+                        else { server=match.first; serverName=match.second; serverCode=match.first.code }
+                    }) {
+                        val target=ManagedServerRules.target(input)
+                        // A pasted pairing address can only be a special server.
+                        if(target!=null && target.code.isNotEmpty()) {
+                            found=target to (ManagedServers.find(target) ?: URI(target.url).host)
+                            return@accountTask ""
+                        }
+                        val meta=try { MyUnitsClient.gatewayMetadata(context,input) } catch(e: Exception) {
+                            if(e is NetworkSignInRequired) throw e
+                            // App linking is optional on a TaraSec server. Management is not: every full server has it.
+                            val base=try { MyUnitsClient.gatewayOrigin(input) } catch(_: Exception) { null }
+                            if(base!=null && InstallationClient.isTaraSecServer(base)) {
+                                fullServer=base
+                                return@accountTask ""
+                            }
+                            val name=target?.let { ManagedServers.find(it) } ?: throw IllegalStateException(
+                                "${e.message ?: "The server did not answer."} The status service for servers without TaraSec did not answer there either.",e)
+                            found=target to name
+                            return@accountTask ""
+                        }
+                        val accountServices=ServiceDiscovery.parse(meta.getJSONObject("account_services"))
                         nodeName=meta.getString("name")
-                        checkedProvider=found.identity
-                        ServiceDiscovery.select(context,found)
+                        checkedProvider=accountServices.identity
+                        ServiceDiscovery.select(context,accountServices)
                         ""
                     }
-                }) { Text(if(working) "Checking gateway…" else "Continue") }
+                }) { Text(if(working) "Checking address…" else "Continue") }
             }
             !signedIn -> {
                 Text("Sign in with the Google account you want to link to this node. Service: ${java.net.URI(services.identity).host}.")
