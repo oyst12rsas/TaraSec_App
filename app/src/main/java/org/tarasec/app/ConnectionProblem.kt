@@ -11,6 +11,9 @@ import java.net.URI
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 
+/** The network, not the server, answered. Trying other services on the same address is pointless until the user signs in. */
+class NetworkSignInRequired(message: String) : IllegalStateException(message)
+
 /** Says what the user can do about a failed connection, instead of a bare "timed out". */
 object ConnectionProblem {
     /**
@@ -37,6 +40,24 @@ object ConnectionProblem {
                 else "No answer from $host. The server may be off, or this phone is not on the network where the server is. " +
                     "Connect to its Wi-Fi, hotspot or local network, or use its VPN address."
             else -> "The connection to $host was interrupted. Try again."
+        }
+    }
+
+    /**
+     * The TaraSec services never redirect, so a redirect comes from something in front of them. A hotspot where
+     * this phone has not signed in answers every http address with a redirect (openNDS: 307) to its sign-in page.
+     */
+    fun redirect(url: String, location: String?, code: Int): IllegalStateException {
+        val from = URI(url)
+        val to = try { from.resolve(location.orEmpty().substringBefore('?').substringBefore('#').trim()) } catch (_: Exception) { null }
+        val sameHost = to?.host != null && to.host.equals(from.host, ignoreCase = true)
+        return when {
+            sameHost && from.scheme == "http" && to?.scheme == "https" ->
+                IllegalStateException("The server at ${from.host} only accepts secure connections. Enter the address as https://${from.host}")
+            from.scheme == "http" && (!sameHost || to?.port != from.port) -> NetworkSignInRequired(
+                "The network you are on answered instead of ${from.host} (HTTP $code). This usually means the Wi-Fi or hotspot wants you to " +
+                    "sign in first. Open http://neverssl.com in the browser, sign in, then try again. If the server is reached by VPN, also check that NetBird is on.")
+            else -> IllegalStateException("The server at ${from.host} sent the app to another page (HTTP $code), so its status could not be read.")
         }
     }
 

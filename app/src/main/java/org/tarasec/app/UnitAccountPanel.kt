@@ -121,6 +121,7 @@ fun UnitAccountPanel(
                             return@accountTask ""
                         }
                         val meta=try { MyUnitsClient.gatewayMetadata(context,input) } catch(e: Exception) {
+                            if(e is NetworkSignInRequired) throw e
                             // App linking is optional on a TaraSec server. Management is not: every full server has it.
                             val base=try { MyUnitsClient.gatewayOrigin(input) } catch(_: Exception) { null }
                             if(base!=null && InstallationClient.isTaraSecServer(base)) {

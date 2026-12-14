@@ -68,6 +68,7 @@ object MyUnitsClient {
             if (code == 401 || code == 403) throw IllegalStateException("Authorization expired, revoked or unavailable. Sign in with Google and sync again.")
             if (code == 404 || code == 405) throw IllegalStateException("This server does not offer app linking.")
             if (code == 429) throw IllegalStateException("Too many sync requests. Retry in a minute.")
+            if (code in 300..399) throw ConnectionProblem.redirect(url, c.getHeaderField("Location"), code)
             if (code !in 200..299) throw IllegalStateException("Service unavailable (HTTP $code). Status is unknown.")
             val raw = c.inputStream.bufferedReader().use { it.readText() }
             val json = try { JSONObject(raw) } catch (_: Exception) { throw IllegalStateException("The service returned an unsupported reply. Status is unknown.") }
