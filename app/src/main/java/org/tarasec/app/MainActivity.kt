@@ -102,7 +102,10 @@ private fun TaraSecApp(initialDestination: String?) {
         ServiceDiscovery.selected(activity).key("manager-installation:${MyUnitsClient.accountId(activity)}:$it")
     }
     val managedInstallationId = managementMappingKey?.let { SecureCredentialStore.get(activity, it) }
-    val pendingKey = linkedUnitKey?.let { "pending-manager-registration:$it" } ?: "pending-manager-registration"
+    // A full TaraSec server added by address in My units; it needs no link first.
+    val directBase = activity.intent.getStringExtra(MANAGEMENT_ADDRESS_EXTRA)?.let { InstallationStore.normaliseBaseUrl(it) }
+    val pendingKey = linkedUnitKey?.let { "pending-manager-registration:$it" }
+        ?: directBase?.let { InstallationStore.pendingKey(it) } ?: "pending-manager-registration"
     val pending = remember {
         runCatching { SecureCredentialStore.get(activity, pendingKey)?.let { JSONObject(it) } }.getOrNull()
     }
@@ -112,6 +115,7 @@ private fun TaraSecApp(initialDestination: String?) {
         mutableStateOf(
             if (pending != null) null
             else if (linkedUnitKey != null) installations.firstOrNull { it.id == managedInstallationId }?.id
+            else if (directBase != null) installations.firstOrNull { it.managementBaseUrl.equals(directBase, ignoreCase = true) }?.id
             else InstallationStore.load(activity).let { items ->
                 items.firstOrNull { it.id == InstallationStore.selectedId(activity) }?.id
                     ?: items.firstOrNull()?.id
@@ -121,8 +125,8 @@ private fun TaraSecApp(initialDestination: String?) {
     val selectedInstallation = installations.firstOrNull { it.id == selectedInstallationId }
 
     var registrationName by remember { mutableStateOf(pending?.optString("name", "") ?: linkedUnitName) }
-    var registrationBaseUrl by remember { mutableStateOf(pending?.optString("base", "") ?: linkedGateway?.gateway.orEmpty()) }
-    var registrationServiceIp by remember { mutableStateOf(pending?.optString("serviceIp", "") ?: linkedGateway?.let { InstallationStore.endpointHost(it.gateway) }.orEmpty()) }
+    var registrationBaseUrl by remember { mutableStateOf(pending?.optString("base", "") ?: linkedGateway?.gateway ?: directBase.orEmpty()) }
+    var registrationServiceIp by remember { mutableStateOf(pending?.optString("serviceIp", "") ?: (linkedGateway?.gateway ?: directBase)?.let { InstallationStore.endpointHost(it) }.orEmpty()) }
 
     var managerEmail by remember { mutableStateOf(pending?.optString("email", "").orEmpty()) }
     var managerRequestId by remember { mutableStateOf<Int?>(pending?.optInt("requestId")?.takeIf { it > 0 }) }
@@ -186,6 +190,7 @@ private fun TaraSecApp(initialDestination: String?) {
             put("serviceIp", registrationServiceIp)
             put("credential", managerCredential)
         }.toString())
+        if (linkedUnitKey == null && directBase != null) InstallationStore.addPending(activity, directBase)
     }
 
     fun managerRequest(action: String, googleProof: String? = null) {
@@ -262,7 +267,7 @@ private fun TaraSecApp(initialDestination: String?) {
                     if (body.isBlank()) JSONObject() else JSONObject(body)
                 } catch (_: Exception) {
                     throw IllegalStateException(
-                        if (code == 404) "The server answers, but has no TaraSec management service at this address. Add special servers, such as the AI server, under My units."
+                        if (code == 404) "The server answers, but has no TaraSec management service at this address. Add it under My units instead: servers without TaraSec are recognised there."
                         else "Installation returned an unexpected response (HTTP $code). Check its management address and service.")
                 }
                 if (code !in 200..299 || !json.optBoolean("ok", false)) {
@@ -450,6 +455,14 @@ private fun TaraSecApp(initialDestination: String?) {
                 }
             }
         }.start()
+    }
+
+    LaunchedEffect(directBase) {
+        if (directBase != null && managerEmail.isBlank()) {
+            // Only a suggestion: the server confirms the address by email before anything is approved.
+            val email = withContext(Dispatchers.IO) { runCatching { SubscriberAccountClient.account(activity).email }.getOrNull() }
+            if (managerEmail.isBlank()) managerEmail = email.orEmpty()
+        }
     }
 
     var managementStartVersion by remember { mutableStateOf(0) }
@@ -941,7 +954,7 @@ private fun TaraSecApp(initialDestination: String?) {
                 Text("Management access", style = MaterialTheme.typography.titleLarge)
                 Text("The global DB/control plane is discovered and checked in the background. Users normally do not need to configure it.", style = MaterialTheme.typography.bodySmall)
 
-                if (linkedUnitKey == null && managerRequestId == null) Button(enabled = !busy, onClick = {
+                if (linkedUnitKey == null && directBase == null && managerRequestId == null) Button(enabled = !busy, onClick = {
                     selectedInstallationId = null
                     InstallationStore.setSelected(activity, null)
                     registrationName = ""
@@ -961,7 +974,7 @@ private fun TaraSecApp(initialDestination: String?) {
                             Text("This linked node is unavailable for the current account. Return to My units and sign in again.")
                         } else {
                             OutlinedTextField(registrationName, { registrationName = it }, label = { Text("Installation name") }, modifier = Modifier.fillMaxWidth())
-                            OutlinedTextField(registrationBaseUrl, { registrationBaseUrl = it }, label = { Text(if (linkedUnitKey != null) "This node’s management URL / IP" else "Management URL / IP") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                            if (directBase != null) Text(directBase) else OutlinedTextField(registrationBaseUrl, { registrationBaseUrl = it }, label = { Text(if (linkedUnitKey != null) "This node’s management URL / IP" else "Management URL / IP") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                             OutlinedTextField(registrationServiceIp, { registrationServiceIp = it }, label = { Text("Service / Assistance IP") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                             OutlinedTextField(managerEmail, { managerEmail = it }, label = { Text("Email address") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                             Button(enabled = !busy && registrationBaseUrl.isNotBlank(), onClick = { managerRequest("request") }) { Text("Request manager access") }

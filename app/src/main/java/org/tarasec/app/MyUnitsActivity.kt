@@ -37,12 +37,20 @@ class MyUnitsActivity : ComponentActivity() {
         intent.removeExtra(UNIT_IDENTITY_CODE_EXTRA)
     }
 
+    private fun openManagement(base: String) =
+        startActivity(Intent(this,MainActivity::class.java)
+            .putExtra(CONSOLE_DESTINATION_EXTRA,
+                (if(InstallationStore.load(this).any { it.managementBaseUrl.equals(base,ignoreCase=true) }) TaraMenuDestination.STATUS_UNITS
+                else TaraMenuDestination.SETUP_HOTSPOTS).name)
+            .putExtra(MANAGEMENT_ADDRESS_EXTRA,base))
+
     private fun openServer(server: ManagedServer) =
         startActivity(Intent(this,ManagedServerActivity::class.java).putExtra(MANAGED_SERVER_URL_EXTRA,server.url))
 
     @Composable
     private fun MyUnitsScreen(version: Int) {
         val installations = remember(version) { InstallationStore.load(this) }
+        val waiting = remember(version) { InstallationStore.pendingAddresses(this) }
         var servers by remember(version) { mutableStateOf(ManagedServers.load(this)) }
         val provider = remember(version) { ServiceDiscovery.selected(this) }
         val accountId = remember(version) { MyUnitsClient.accountId(this) }
@@ -85,9 +93,9 @@ class MyUnitsActivity : ComponentActivity() {
                 gatewayDiscoveryMessage = "DB server sees your connection through ${observed.address}"
             } else {
                 gatewayDiscoveryMessage = if (observed.address.isNotBlank()) {
-                    "DB server sees ${observed.address}, but could not identify it as a gateway. Enter your gateway IP address."
+                    "DB server sees ${observed.address}, but it is not a known TaraSec server. Enter the address of the server you want to add."
                 } else {
-                    "Could not check your IP with the DB server. Enter your gateway IP address."
+                    "Could not check your IP with the DB server. Enter the address of the server you want to add."
                 }
             }
         }
@@ -115,6 +123,15 @@ class MyUnitsActivity : ComponentActivity() {
             }
             Text("Your nodes and installations, with the access granted to your account.")
             Button(enabled=!busy && !accountBusy,onClick={showAdd=true}) { Text("Add a unit or server") }
+            if(waiting.isNotEmpty()) Text("Waiting for approval",style=MaterialTheme.typography.titleMedium)
+            waiting.forEach { base ->
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Text(base,style=MaterialTheme.typography.titleMedium)
+                        Button(enabled=!busy && !accountBusy,onClick={openManagement(base)}) { Text("Check approval") }
+                    }
+                }
+            }
             if(servers.isNotEmpty()) Text("Servers",style=MaterialTheme.typography.titleMedium)
             servers.forEach { server ->
                 Card(Modifier.fillMaxWidth()) {
@@ -168,7 +185,8 @@ class MyUnitsActivity : ComponentActivity() {
                                 onServerAdded={ added ->
                                     servers=ManagedServers.load(this@MyUnitsActivity); gateway=""; showAdd=false; message="Connected to ${added.name}."
                                     openServer(added)
-                                }
+                                },
+                                onTaraSecServer={ base -> gateway=""; showAdd=false; message=""; openManagement(base) }
                             )
                             if(signedIn && accountId!=null) {
                                 TextButton(enabled=!busy && !accountBusy,onClick={manual=!manual}) { Text(if(manual) "Hide advanced" else "Advanced") }
@@ -190,7 +208,7 @@ class MyUnitsActivity : ComponentActivity() {
             }
             Text(message)
             if(units.isNotEmpty()) Text("Linked nodes",style=MaterialTheme.typography.titleMedium)
-            if(units.isEmpty() && installations.isEmpty() && servers.isEmpty() && !showAdd) Text("No units added yet. Tap Add a unit or server to get started.")
+            if(units.isEmpty() && installations.isEmpty() && servers.isEmpty() && waiting.isEmpty() && !showAdd) Text("No units added yet. Tap Add a unit or server to get started.")
             units.forEach { unit ->
                 val managed = SecureCredentialStore.get(this@MyUnitsActivity,
                     provider.key("manager-installation:$accountId:${unit.key}"))
@@ -200,9 +218,9 @@ class MyUnitsActivity : ComponentActivity() {
                     Text(if(unit.scope in listOf("gateway_read_only","gateway_hosted_read_only")) "${unit.gateway} · Linked phone app" else "${unit.gateway} · Unit ${unit.unitId}",style=MaterialTheme.typography.bodySmall)
                     val status=statuses[unit.key]; val threat=status?.optJSONObject("threat")
                     if(unit.scope in listOf("gateway_read_only","gateway_hosted_read_only")) {
-                        Text(errors[unit.key] ?: if(status!=null) "Gateway reachable · Checked: ${status.optString("server_time")}" else "Status not checked")
+                        Text(errors[unit.key] ?: if(status!=null) "Server reachable · Checked: ${status.optString("server_time")}" else "Status not checked")
                         Text(if (managed != null) "Management access saved; permission is checked when opened."
-                            else "Read-only gateway access. Management requires separate approval.",style=MaterialTheme.typography.bodySmall)
+                            else "Read-only access. Management requires separate approval.",style=MaterialTheme.typography.bodySmall)
                     } else if(threat==null) Text(errors[unit.key] ?: "Status not checked") else {
                         Text(when { threat.optBoolean("confirmedLocalInfection") -> "Gateway reports a confirmed local infection"; threat.optBoolean("warning") -> "Threat warning — investigate"; else -> "No current warning reported" })
                         Text("Severity: ${threat.optInt("severity")} · Recent threat records (24h): ${threat.optInt("recentThreatRecords24h")}")
@@ -236,7 +254,7 @@ class MyUnitsActivity : ComponentActivity() {
                     }
                 } }
             }
-            if(units.isNotEmpty()) Text("Saved units remain here when offline. Removing one from the phone does not revoke gateway access. Unlink account revokes this account's Google-linked app grants for that unit; other accounts and manual tokens are separate.",style=MaterialTheme.typography.bodySmall)
+            if(units.isNotEmpty()) Text("Saved units remain here when offline. Removing one from the phone does not revoke its access on the server. Unlink account revokes this account's Google-linked app grants for that unit; other accounts and manual tokens are separate.",style=MaterialTheme.typography.bodySmall)
         }
         rename?.let { unit -> AlertDialog(onDismissRequest={rename=null},title={Text("Name this unit")},text={OutlinedTextField(value=newName,onValueChange={newName=it.take(100)})},confirmButton={TextButton(onClick={if(accountId!=null){ units=units.map { if(it.key==unit.key) it.copy(name=newName.trim().ifBlank {unit.name}) else it };MyUnitsClient.save(this@MyUnitsActivity,accountId,units)};rename=null}){Text("Save")}},dismissButton={TextButton(onClick={rename=null}){Text("Cancel")}}) }
         revoke?.let { unit -> AlertDialog(onDismissRequest={revoke=null},title={Text("Unlink ${unit.name}?")},text={Text("Revoke this account's linked app access on all phones for this unit. You will need to sign in again on the unit to link it again.")},confirmButton={TextButton(onClick={revoke=null;if(accountId!=null)runTask{MyUnitsClient.unlink(this@MyUnitsActivity,accountId,unit);val result=MyUnitsClient.load(this@MyUnitsActivity,accountId);runOnUiThread{units=result;statuses=statuses-unit.key}}}){Text("Unlink")}},dismissButton={TextButton(onClick={revoke=null}){Text("Cancel")}}) }

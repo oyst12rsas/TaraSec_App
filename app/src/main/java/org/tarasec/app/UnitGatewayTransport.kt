@@ -18,13 +18,13 @@ object UnitGatewayTransport {
 
     fun origin(input: String): String {
         val value = input.trim()
-        require(value.isNotEmpty()) { "Enter the gateway IP address" }
+        require(value.isNotEmpty()) { "Enter the server's IP address" }
         val guessed = URI(if (value.contains("://")) value else "https://$value")
         val scheme = if (!value.contains("://")) "http" else guessed.scheme
         require(!guessed.host.isNullOrBlank() && guessed.rawUserInfo == null && guessed.rawQuery == null && guessed.rawFragment == null &&
             (guessed.path.isNullOrEmpty() || guessed.path == "/") && (guessed.port == -1 || guessed.port in 1..65535) &&
             (scheme == "https" || scheme == "http")) {
-            "Enter the gateway IP address, without a path, login or query"
+            "Enter the server's IP address, without a path, login or query"
         }
         val host = guessed.host.lowercase().let { if (it.contains(':') && !it.startsWith("[")) "[$it]" else it }
         val port = guessed.port.takeUnless { it == -1 || it == if (scheme == "https") 443 else 80 }
