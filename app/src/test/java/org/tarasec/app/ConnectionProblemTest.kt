@@ -15,15 +15,20 @@ class ConnectionProblemTest {
     private fun explain(e: Throwable, url: String = server, online: Boolean = true, vpn: Boolean = true) =
         ConnectionProblem.explain(e, url, online, vpn).orEmpty()
 
-    @Test fun vpnOffIsNamedForAnyConnectionError() {
+    @Test fun noAnswerWithoutVpnNamesBothWaysToConnect() {
         for (e in listOf(timeout, ConnectException("failed to connect"))) {
-            assertTrue(explain(e, vpn = false).startsWith("Your VPN is off"))
+            val text = explain(e, vpn = false)
+            assertTrue(text, text.contains("NetBird (VPN) is off") && text.contains("gateway or hotspot"))
         }
+    }
+
+    @Test fun vpnIsNotBlamedWhenTheServerWasReachedThroughAGateway() {
+        assertFalse(explain(ConnectException("Connection refused"), vpn = false).contains("VPN"))
     }
 
     @Test fun vpnIsNotBlamedWhenItIsOnOrNotNeeded() {
         assertTrue(explain(timeout).contains("VPN is on"))
-        assertFalse(explain(timeout, "http://192.168.1.1:8080", vpn = false).contains("VPN"))
+        assertFalse(explain(timeout, "http://192.168.1.1:8080", vpn = false).contains("VPN is"))
     }
 
     @Test fun refusedMeansReachable() {

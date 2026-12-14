@@ -23,21 +23,24 @@ object ConnectionProblem {
         val needsVpn = isVpnAddress(host)
         return when {
             !online && !vpn -> "This phone has no network connection."
-            needsVpn && !vpn -> "Your VPN is off. Turn on NetBird on this phone and try again. " +
-                "The server at $host can only be reached through it."
             error is SSLException -> "Secure connection to $host failed. Check the server's certificate."
             error is UnknownHostException -> "The address $host was not found. Check the server address."
             // "Connection refused" comes from the server itself, so the network works.
             error is ConnectException && error.message.orEmpty().contains("refused", ignoreCase = true) ->
                 "The server at $host is reachable, but the TaraSec service is not running on this address and port."
             error is SocketTimeoutException || error is ConnectException || error is NoRouteToHostException ->
-                if (needsVpn) "No answer from $host. The VPN is on, so the server may be off, or NetBird or a firewall does not allow access."
-                else "No answer from $host. The server may be off, or you may be on the wrong network."
+                // A TaraSec gateway or hotspot can lead to these addresses without a VPN on the phone,
+                // so a missing VPN is only the likely cause when nothing answered.
+                if (needsVpn && !vpn) "No answer from $host. NetBird (VPN) is off on this phone, and the network you are on does not " +
+                    "lead to this server. Turn on NetBird, or connect to a TaraSec gateway or hotspot that can reach it."
+                else if (needsVpn) "No answer from $host. The VPN is on, so the server may be off, or NetBird or a firewall does not allow access."
+                else "No answer from $host. The server may be off, or this phone is not on the network where the server is. " +
+                    "Connect to its Wi-Fi, hotspot or local network, or use its VPN address."
             else -> "The connection to $host was interrupted. Try again."
         }
     }
 
-    /** NetBird addresses are in 100.64.0.0/10, which is never reachable over the internet. */
+    /** NetBird addresses are in 100.64.0.0/10: reached by VPN, or through a gateway that is on the VPN. */
     fun isVpnAddress(host: String): Boolean {
         if (host.endsWith(".netbird.selfhosted", ignoreCase = true) || host.endsWith(".netbird.cloud", ignoreCase = true)) return true
         val parts = host.split(".").map { it.toIntOrNull() ?: return false }

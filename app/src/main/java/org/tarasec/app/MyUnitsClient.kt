@@ -74,13 +74,11 @@ object MyUnitsClient {
             if (!json.optBoolean("ok")) throw IllegalStateException("The service could not complete the request.")
             return json
         } catch (e: java.io.IOException) {
-            val problem = ConnectionProblem.message(context, e, origin, "")
-            if (problem.startsWith("Your VPN is off") || problem.startsWith("This phone has no")) throw IllegalStateException(problem)
             val detail = when (e) {
                 is javax.net.ssl.SSLException -> "HTTPS failed. Check that the service has a trusted certificate valid for this address."
-                is java.net.SocketTimeoutException -> "Connection timed out. Check VPN routing, firewall and service availability."
+                is java.net.SocketTimeoutException -> ConnectionProblem.message(context, e, origin, "Connection timed out.")
                 is java.net.UnknownHostException -> "Address could not be resolved. Check the service address."
-                is java.net.ConnectException -> "Connection failed. Check that the gateway service is listening and reachable through the VPN."
+                is java.net.ConnectException -> ConnectionProblem.message(context, e, origin, "Connection failed.")
                 else -> "Connection failed. Check VPN routing and service availability."
             }
             throw IllegalStateException("$service at $origin: $detail Status is unknown.")
