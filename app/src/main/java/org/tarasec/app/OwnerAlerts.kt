@@ -193,7 +193,23 @@ object OwnerAlerts {
         return results
     }
 
-    private fun fetch(source: AlertSource, token: String, after: Long): JSONObject {
+    /**
+     * The server's latest check results, or null if this server does not offer them (the AI
+     * server's own alert feed does not). Runs network I/O: call off the main thread.
+     */
+    fun serverStatus(context: Context, source: AlertSource): ServerStatus? {
+        val token = SecureCredentialStore.get(context, tokenKey(source)) ?: return null
+        return try {
+            ServerStatusRules.parse(fetchUrl(source, token, source.url.removeSuffix("/notifications") + "/server-status"))
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun fetch(source: AlertSource, token: String, after: Long): JSONObject =
+        fetchUrl(source, token, source.url + "?after=" + after)
+
+    private fun fetchUrl(source: AlertSource, token: String, url: String): JSONObject {
         val trust = object : X509TrustManager {
             override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) =
                 throw java.security.cert.CertificateException("Client certificates are not used")
@@ -205,7 +221,7 @@ object OwnerAlerts {
             override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
         }
         val ssl = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
-        val connection = java.net.URL(source.url + "?after=" + after).openConnection() as HttpsURLConnection
+        val connection = java.net.URL(url).openConnection() as HttpsURLConnection
         connection.sslSocketFactory = ssl.socketFactory
         // The pinned certificate identifies the server; the trust manager has already enforced it.
         connection.hostnameVerifier = javax.net.ssl.HostnameVerifier { _, _ -> true }
