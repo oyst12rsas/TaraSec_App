@@ -107,7 +107,8 @@ object InstallationClient {
         } catch (e: Exception) {
             return InstallationThreatState(
                 installation.id, false, authenticated, false, 0, 0, 0,
-                "Installation unreachable", "", e.message ?: e.javaClass.simpleName
+                "Installation unreachable", "",
+                ConnectionProblem.message(context, e, installation.managementBaseUrl, e.javaClass.simpleName)
             )
         } finally {
             c.disconnect()

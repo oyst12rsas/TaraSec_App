@@ -182,7 +182,7 @@ object OwnerAlerts {
                     source.copy(lastId = position)
                 }
             } catch (e: Exception) {
-                results += "${source.name}: ${e.message ?: e.javaClass.simpleName}"
+                results += "${source.name}: ${ConnectionProblem.message(context, e, source.url, e.javaClass.simpleName)}"
                 source
             }
         }

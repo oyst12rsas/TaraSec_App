@@ -261,7 +261,9 @@ private fun TaraSecApp(initialDestination: String?) {
                 val json = try {
                     if (body.isBlank()) JSONObject() else JSONObject(body)
                 } catch (_: Exception) {
-                    throw IllegalStateException("Installation returned an unexpected response (HTTP $code). Check its management address and service.")
+                    throw IllegalStateException(
+                        if (code == 404) "The server answers, but has no TaraSec management service at this address. Special servers such as the AI server are under Alerts."
+                        else "Installation returned an unexpected response (HTTP $code). Check its management address and service.")
                 }
                 if (code !in 200..299 || !json.optBoolean("ok", false)) {
                     val error = json.optString("error", "HTTP $code")
@@ -400,7 +402,7 @@ private fun TaraSecApp(initialDestination: String?) {
                 activity.runOnUiThread {
                     if (action == "status" && !managerRequestUnavailable) managerRequestStatusKnown = false
                     if (action == "login" || action == "session") managerAuthenticated = false
-                    managerStatus = "Management connection failed: ${e.message ?: e.javaClass.simpleName}"
+                    managerStatus = "Management connection failed: ${ConnectionProblem.message(activity, e, base, e.javaClass.simpleName)}"
                     busy = false
                 }
             } finally {
@@ -563,7 +565,7 @@ private fun TaraSecApp(initialDestination: String?) {
                 }
             } catch (e: Exception) {
                 activity.runOnUiThread {
-                    assistanceStatus = e.message ?: "Assistance request failed"
+                    assistanceStatus = ConnectionProblem.message(activity, e, installation.managementBaseUrl, "Assistance request failed")
                     busy = false
                 }
             }

@@ -74,6 +74,8 @@ object MyUnitsClient {
             if (!json.optBoolean("ok")) throw IllegalStateException("The service could not complete the request.")
             return json
         } catch (e: java.io.IOException) {
+            val problem = ConnectionProblem.message(context, e, origin, "")
+            if (problem.startsWith("Your VPN is off") || problem.startsWith("This phone has no")) throw IllegalStateException(problem)
             val detail = when (e) {
                 is javax.net.ssl.SSLException -> "HTTPS failed. Check that the service has a trusted certificate valid for this address."
                 is java.net.SocketTimeoutException -> "Connection timed out. Check VPN routing, firewall and service availability."

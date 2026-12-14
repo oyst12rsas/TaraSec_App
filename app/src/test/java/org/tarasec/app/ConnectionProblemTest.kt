@@ -1,0 +1,43 @@
+package org.tarasec.app
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+
+class ConnectionProblemTest {
+    private val server = "http://100.68.1.2:8080"
+    private val timeout = SocketTimeoutException("timeout")
+
+    private fun explain(e: Throwable, url: String = server, online: Boolean = true, vpn: Boolean = true) =
+        ConnectionProblem.explain(e, url, online, vpn).orEmpty()
+
+    @Test fun vpnOffIsNamedForAnyConnectionError() {
+        for (e in listOf(timeout, ConnectException("failed to connect"))) {
+            assertTrue(explain(e, vpn = false).startsWith("Your VPN is off"))
+        }
+    }
+
+    @Test fun vpnIsNotBlamedWhenItIsOnOrNotNeeded() {
+        assertTrue(explain(timeout).contains("VPN is on"))
+        assertFalse(explain(timeout, "http://192.168.1.1:8080", vpn = false).contains("VPN"))
+    }
+
+    @Test fun refusedMeansReachable() {
+        assertTrue(explain(ConnectException("Connection refused")).contains("reachable"))
+    }
+
+    @Test fun offline() = assertEquals("This phone has no network connection.", explain(timeout, online = false, vpn = false))
+
+    @Test fun serverRepliesKeepTheirOwnMessage() {
+        assertNull(ConnectionProblem.explain(IllegalStateException("manager_not_approved"), server, true, false))
+    }
+
+    @Test fun netBirdAddresses() {
+        for (host in listOf("100.64.0.1", "100.127.255.1", "flowise.netbird.selfhosted")) assertTrue(host, ConnectionProblem.isVpnAddress(host))
+        for (host in listOf("100.63.0.1", "100.128.0.1", "10.0.0.1", "tarasec.org", "")) assertFalse(host, ConnectionProblem.isVpnAddress(host))
+    }
+}
