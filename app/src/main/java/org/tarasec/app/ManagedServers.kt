@@ -18,7 +18,7 @@ import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 
-/** A TaraSec server that is not a gateway: AI, mail, log archive (taransvar docs/MANAGED_SERVER.md). */
+/** A server that does not run TaraSec itself: AI, mail, log archive (taransvar docs/MANAGED_SERVER.md). */
 data class ManagedServer(val url: String, val name: String, val pin: String)
 
 /** What the owner typed: the server's address, and the code if a whole pairing address was pasted. */
@@ -105,6 +105,7 @@ object ManagedServers {
     fun remove(context: Context, url: String) {
         save(context, load(context).filter { it.url != url })
         SecureCredentialStore.remove(context, tokenKey(url))
+        ServerApprovalKey.remove(url)
     }
 
     /** The name of the managed server at this address, or null if there is none. Network I/O; sends nothing secret. */
@@ -140,13 +141,44 @@ object ManagedServers {
 
     /** The latest result of the server's own checks. Network I/O. */
     fun status(context: Context, server: ManagedServer): ServerStatus = explained(context, server.url) {
-        val token = SecureCredentialStore.get(context, tokenKey(server.url)) ?: error("Access is missing on this phone. Add the server again.")
-        val reply = call("${server.url}/server-status", server.pin, token = token)
+        val reply = call("${server.url}/server-status", server.pin, token = token(context, server))
         when (reply.code) {
             200 -> ServerStatusRules.parse(reply.json) ?: error("The server sent a status this app does not understand. Upgrade the app.")
             401 -> error("This phone no longer has access. Add the server again with a new code.")
             503 -> error("The server has no status yet. Try again in a minute.")
             else -> error("The server answered with HTTP ${reply.code}. Its status is unknown.")
+        }
+    }
+
+    private fun token(context: Context, server: ManagedServer) =
+        SecureCredentialStore.get(context, tokenKey(server.url)) ?: error("Access is missing on this phone. Add the server again.")
+
+    /** Cases and repairs waiting for an answer, or null if the server is too old to have them. Network I/O. */
+    fun operations(context: Context, server: ManagedServer): ServerOperations? = explained(context, server.url) {
+        val token = token(context, server)
+        val reply = call("${server.url}/operations", server.pin, token = token)
+        if (reply.code == 404) return@explained null
+        check(reply.code == 200) { "The server answered with HTTP ${reply.code}. Its problems are unknown." }
+        val result = ServerOperationsRules.parse(reply.json) ?: error("The server sent a list this app does not understand. Upgrade the app.")
+        val key = ServerApprovalKey.public(server.url)
+        if (result.mode == "approve" && result.allowedKey != ServerOperationsRules.keyCode(key)) {
+            // The key alone gives no rights: the owner must type its code on the server.
+            val body = "key=" + URLEncoder.encode(java.util.Base64.getEncoder().encodeToString(key), "UTF-8")
+            val sent = call("${server.url}/operations/key", server.pin, token = token, body = body)
+            check(sent.code == 200) { "This phone's approval key could not be sent (HTTP ${sent.code})." }
+        }
+        result
+    }
+
+    /** Sends a signed answer: run, no or never. Network I/O. */
+    fun decide(context: Context, server: ManagedServer, ask: ServerAsk, choice: String) = explained(context, server.url) {
+        val signature = ServerApprovalKey.sign(server.url, ServerOperationsRules.decisionText(server.pin, ask, choice))
+        val body = "ask=${ask.id}&choice=$choice&signature=" + URLEncoder.encode(signature, "UTF-8")
+        when (val code = call("${server.url}/operations/decision", server.pin, token = token(context, server), body = body).code) {
+            200 -> Unit
+            409 -> error("This question is no longer open.")
+            401 -> error("This phone no longer has access. Add the server again with a new code.")
+            else -> error("The server answered with HTTP $code. The answer was not saved.")
         }
     }
 
