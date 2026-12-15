@@ -54,3 +54,32 @@ Clean-start checks:
 - Without a verified gateway or while another demo is expanded, send no startup
   reset. With a genuine infection present, do not clear it or claim clean.
 - Simulate reset failure: show the failure and permit manual retry.
+
+Hotspot route check:
+
+A TaraSec hotspot on Wi-Fi is only the demo gateway when the phone's traffic to
+the endpoints really passes through it. A VPN on the phone, mobile data or
+another router can carry that traffic past the hotspot: the hotspot would then
+mark the phone while the endpoints see another gateway, so Set INFECTED seems
+to do nothing. Each poll therefore reads the sender address the selected
+endpoint reports, asks that address for its gateway name and compares it with
+the hotspot's name (`Demo1Route`).
+
+- Same name: the hotspot is the demo gateway, as before.
+- Different name: a red warning names the gateway the traffic really passes and
+  the likely cause (VPN active, mobile data). Demo 1 then uses the normal route
+  discovery, so Set INFECTED and CLEAN go to that gateway.
+- Not readable (for example the endpoint refuses the status request): nothing
+  changes, but a red warning appears when Android reports a VPN or mobile data.
+  A known bypass is kept until the endpoint can be read again.
+
+The debug report shows the result as `hotspot_route=`.
+
+Manual checks:
+
+- Student hotspot, VPN off: no warning, hotspot mode, Set INFECTED changes the
+  endpoints.
+- Student hotspot, VPN on: red warning naming the gateway the endpoint sees and
+  the VPN; Set INFECTED goes to that gateway.
+- Turn the VPN off again: the warning disappears at the next poll and the
+  hotspot is the demo gateway again.
