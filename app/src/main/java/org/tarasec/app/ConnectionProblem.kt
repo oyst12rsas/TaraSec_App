@@ -29,7 +29,7 @@ object ConnectionProblem {
             error is SSLException -> "Secure connection to $host failed. Check the server's certificate."
             error is UnknownHostException -> "The address $host was not found. Check the server address."
             // "Connection refused" comes from the server itself, so the network works.
-            error is ConnectException && error.message.orEmpty().contains("refused", ignoreCase = true) ->
+            error is ConnectException && refused(error) ->
                 "The server at $host is reachable, but the TaraSec service is not running on this address and port."
             error is SocketTimeoutException || error is ConnectException || error is NoRouteToHostException ->
                 // A TaraSec gateway or hotspot can lead to these addresses without a VPN on the phone,
@@ -60,6 +60,11 @@ object ConnectionProblem {
             else -> IllegalStateException("The server at ${from.host} sent the app to another page (HTTP $code), so its status could not be read.")
         }
     }
+
+    /** Android only says "Failed to connect to ..." itself; the reason is in an inner error. */
+    private fun refused(error: Throwable): Boolean = generateSequence(error) { it.cause }.take(8)
+        .flatMap { sequenceOf(it) + it.suppressed.asSequence() }
+        .any { it.message.orEmpty().let { text -> text.contains("refused", true) || text.contains("ECONNREFUSED") } }
 
     /** NetBird addresses are in 100.64.0.0/10: reached by VPN, or through a gateway that is on the VPN. */
     fun isVpnAddress(host: String): Boolean {

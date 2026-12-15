@@ -23,10 +23,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 const val MANAGED_SERVER_URL_EXTRA = "org.tarasec.app.MANAGED_SERVER_URL"
@@ -51,12 +53,43 @@ class ManagedServerActivity : ComponentActivity() {
         var newName by remember { mutableStateOf<String?>(null) }
         var removing by remember { mutableStateOf(false) }
 
+        var operations by remember { mutableStateOf<ServerOperations?>(null) }
+        var operationsProblem by remember { mutableStateOf("") }
+        var keyCode by remember { mutableStateOf("") }
+        var answered by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+        var sending by remember { mutableStateOf(false) }
+        val scope = rememberCoroutineScope()
+
         LaunchedEffect(run) {
             checking = true
             val result = withContext(Dispatchers.IO) { runCatching { ManagedServers.status(applicationContext, server) } }
             status = result.getOrNull()     // an old result must not look current after a failure
             problem = result.exceptionOrNull()?.let { it.message ?: "The status is unknown." }.orEmpty()
+            if (result.isSuccess) {
+                val found = withContext(Dispatchers.IO) {
+                    runCatching {
+                        ManagedServers.operations(applicationContext, server) to
+                            ServerOperationsRules.keyCode(ServerApprovalKey.public(server.url))
+                    }
+                }
+                operations = found.getOrNull()?.first
+                keyCode = found.getOrNull()?.second.orEmpty()
+                operationsProblem = found.exceptionOrNull()?.let { it.message ?: "The problems are unknown." }
+                    ?: if (operations == null) "This server needs an upgrade before it can suggest repairs." else ""
+            } else { operations = null; operationsProblem = "" }
             checking = false
+        }
+
+        fun decide(ask: ServerAsk, choice: String) {
+            if (sending) return
+            sending = true
+            operationsProblem = ""
+            scope.launch {
+                val sent = withContext(Dispatchers.IO) { runCatching { ManagedServers.decide(applicationContext, server, ask, choice) } }
+                if (sent.isSuccess) answered = answered + (ask.id to choice)
+                else operationsProblem = sent.exceptionOrNull()?.message ?: "The answer was not sent."
+                sending = false
+            }
         }
 
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -69,6 +102,8 @@ class ManagedServerActivity : ComponentActivity() {
             if (checking) Text("Checking…")
             if (problem.isNotEmpty()) Text(problem, color = MaterialTheme.colorScheme.error)
             status?.let { ServerStatusSummary(it) }
+            operations?.let { ServerOperationsPanel(it, keyCode, answered, sending || checking, ::decide) }
+            if (operationsProblem.isNotEmpty()) Text(operationsProblem, color = MaterialTheme.colorScheme.error)
             Button(enabled = !checking, onClick = { run++ }) { Text("Check status") }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = { newName = name }) { Text("Name") }
