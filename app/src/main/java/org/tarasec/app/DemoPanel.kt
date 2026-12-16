@@ -3,6 +3,11 @@ package org.tarasec.app
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +25,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.key
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -33,6 +40,10 @@ import java.net.Inet4Address
 import java.net.InetAddress
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 @Composable
 fun DemoPanel(
@@ -47,7 +58,9 @@ fun DemoPanel(
     // Collapsing a demo removes its content from composition. Keep its saved
     // session ID/token so reopening resumes the DB session and can close it.
     val demoSessionState = rememberSaveableStateHolder()
-    val localGatewayBase = remember { LocalGateway.baseUrl(activity) }
+    var networkPath by remember { mutableStateOf(DemoNetworkPath.capture(activity)) }
+    val pathAtComposition = networkPath
+    val localGatewayBase = pathAtComposition.localGatewayBase
     var appInForeground by remember {
         mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
     }
@@ -151,6 +164,9 @@ fun DemoPanel(
     val pollGeneration = remember { AtomicInteger(0) }
     var secondsUntilRefresh by remember { mutableStateOf(0) }
     var automaticChecksEnabled by remember { mutableStateOf(true) }
+    var refreshRequest by remember { mutableStateOf(0L) }
+    var completedRefreshRequest by remember { mutableStateOf(0L) }
+    var refreshMessage by remember { mutableStateOf("Status updated") }
     var intendedPhoneState by remember { mutableStateOf<Boolean?>(null) }
     var completedPhoneState by remember { mutableStateOf<Boolean?>(null) }
     var auditApproved by remember { mutableStateOf(false) }
@@ -254,158 +270,258 @@ fun DemoPanel(
         else -> "No active gateway"
     }
 
-    fun pollAll(after: String? = null, isCurrent: () -> Boolean = { true }) {
+    suspend fun pollAll(after: String? = null): Boolean {
+        // Capture one coherent set of route inputs on the UI thread. A change
+        // cancels this effect; the generation also rejects results from an
+        // older network or from before a state-changing demo action.
+        if (pathAtComposition != networkPath || actionInProgress.get()) return false
         val generation = pollGeneration.get()
-        val pollingThread = Thread.currentThread()
         val t = currentTarget()
         if (!validIpv4(t.ip)) {
-            activity.runOnUiThread { message = "Enter a valid IPv4 address for the Demo 2 receiving node." }
-            return
+            message = "Enter a valid IPv4 address for the Demo 2 receiving node."
+            return true
         }
-
-        val localIdentity = localGatewayBase?.let { DemoClient.probeBase(it, "TaraSec hotspot") }
-        val localConfig = localGatewayBase?.let { DemoClient.gatewayConfigurationBase(it) }
+        val localBaseAtStart = localGatewayBase
         val selectedBaseAtStart = selectedServiceBase
         val basicTargetAtStart = basicTarget
-        // Read the gateway's phone status before making receiver connections.
-        val local = localGatewayBase?.let { DemoClient.localThreatStatusBase(it) }
-        val polledVpnGateway = selectedBaseAtStart?.let { DemoClient.threatStatusBase(it) }
-        val polledVpnPhone = selectedBaseAtStart?.let { DemoClient.localThreatStatusBase(it) }
-        activity.runOnUiThread {
-            if (isCurrent() && !pollingThread.isInterrupted && generation == pollGeneration.get() && !actionInProgress.get()) {
-                localPhoneState = local
-                vpnGatewayState = polledVpnGateway
-                vpnPhoneState = polledVpnPhone
-            }
-        }
-        val checkNodes = configuredTargets.isNotEmpty()
-        val nodeResults = if (checkNodes) configuredTargets.distinctBy { it.ip }.map { endpoint ->
-            endpoint.ip to DemoClient.threatStatus(endpoint)
-        } else emptyList()
-        val basicIdentity = basicTargetAtStart?.let { DemoClient.probe(it) }
-        // Reuse the selected endpoint's response in Live status and the list.
-        val basicReceiver = basicTargetAtStart?.let { selected ->
-            nodeResults.firstOrNull { it.first == selected.ip }?.second
-        }
-        val basicEndpointName = basicIdentity?.takeIf { it.reachable }?.nodeName
-            ?.takeIf { it.isNotBlank() }
-            ?: basicTargetAtStart?.name.orEmpty()
-        val observedIp = basicReceiver?.takeIf { it.reachable }?.publicIp.orEmpty()
-        val expectedIp = basicTargetAtStart?.let { expectedGatewayFor(it.ip) }
-        val routeIp = observedIp.takeIf { validIpv4(it) && (expectedIp == null || expectedIp == it) }
-        val routeBase = routeIp?.let { ip ->
-            selectedBaseAtStart?.takeIf { base -> runCatching { java.net.URL(base).host }.getOrNull() == ip }
-                ?: "http://$ip"
-        }
-        val selectedConfig = selectedBaseAtStart?.takeIf { routeBase == null || routeBase == it }
-            ?.let { DemoClient.gatewayConfigurationBase(it) }
-        val routeConfig = when {
-            routeBase == null -> null
-            routeBase == selectedBaseAtStart -> selectedConfig
-            else -> DemoClient.gatewayConfigurationBase(routeBase)
-        }
-        val identity = if (basicTarget != null && t.ip == basicTarget.ip) {
-            basicIdentity ?: DemoClient.probe(t)
-        } else {
-            DemoClient.probe(t)
-        }
-        val receiver = if (basicTarget != null && t.ip == basicTarget.ip) {
-            basicReceiver ?: DemoClient.threatStatus(t)
-        } else {
-            DemoClient.threatStatus(t)
-        }
-        // Only initial route discovery can require a different gateway read.
-        val newlyDiscoveredBase = routeBase?.takeIf { it != selectedBaseAtStart }
-        val vpnGateway = newlyDiscoveredBase?.let { DemoClient.threatStatusBase(it) } ?: polledVpnGateway
-        val vpnPhone = newlyDiscoveredBase?.let { DemoClient.localThreatStatusBase(it) } ?: polledVpnPhone
+        val targetsAtStart = configuredTargets.distinctBy { it.ip }
 
-        activity.runOnUiThread {
-            // Ignore a poll that began before a Set CLEAN/INFECTED action.
-            // Otherwise its older responses can overwrite the targeted result.
-            if (!isCurrent() || pollingThread.isInterrupted || generation != pollGeneration.get() || actionInProgress.get()) {
-                return@runOnUiThread
+        return withContext(Dispatchers.IO) {
+            val localIdentity = localBaseAtStart?.let { DemoClient.probeBase(it, "TaraSec hotspot") }
+            ensureActive()
+            val localConfig = localBaseAtStart?.let { DemoClient.gatewayConfigurationBase(it) }
+            val localHotspot = localIdentity?.reachable == true || localConfig?.reachable == true
+            ensureActive()
+            // Read the gateway's phone status before making receiver connections.
+            val local = localBaseAtStart?.takeIf { localHotspot }?.let { DemoClient.localThreatStatusBase(it) }
+            ensureActive()
+            val polledVpnGateway = selectedBaseAtStart?.let { DemoClient.threatStatusBase(it) }
+            ensureActive()
+            val polledVpnPhone = selectedBaseAtStart?.let { DemoClient.localThreatStatusBase(it) }
+            ensureActive()
+            val checkNodes = targetsAtStart.isNotEmpty()
+            val nodeResults = targetsAtStart.sortedBy { it.ip != basicTargetAtStart?.ip }.map { endpoint ->
+                ensureActive()
+                endpoint.ip to DemoClient.threatStatus(endpoint)
             }
-            // Keep names by address so another endpoint or a later failed probe
-            // cannot overwrite a previously discovered node name.
-            listOfNotNull(basicIdentity, identity).filter { it.reachable && it.nodeName.isNotBlank() }
-                .forEach { endpointNames = endpointNames + (it.target.ip to it.nodeName) }
-            if (!directHotspotDetected && basicTargetAtStart != null &&
-                basicTargetAtStart.ip == basicTarget?.ip &&
-                basicReceiver?.reachable == true) {
-                if (routeIp != null) {
-                    configuredServiceIp = routeIp
-                    selectedGatewayConfig = routeConfig
-                    selectedGatewayFailureCount = if (routeConfig?.reachable == true) 0 else 1
-                    if (routeConfig?.reachable == true) {
-                        verifiedDemo1GatewayIp = routeIp
-                        selectedGatewayName = demoGateways.firstOrNull { it.second == routeIp }?.first
-                            ?: routeConfig.gatewayName.ifBlank { "Gateway $routeIp" }
-                        demo1RouteMessage = "${basicEndpointName} sees $routeIp as its gateway."
+            ensureActive()
+            val basicIdentity = basicTargetAtStart?.let { DemoClient.probe(it) }
+            // Reuse the selected endpoint's response in Live status and the list.
+            val basicReceiver = basicTargetAtStart?.let { selected ->
+                nodeResults.firstOrNull { it.first == selected.ip }?.second
+            }
+            val basicEndpointName = basicIdentity?.takeIf { it.reachable }?.nodeName
+                ?.takeIf { it.isNotBlank() }
+                ?: basicTargetAtStart?.name.orEmpty()
+            val observedIp = basicReceiver?.takeIf { it.reachable }?.publicIp.orEmpty()
+            val expectedIp = basicTargetAtStart?.let { expectedGatewayFor(it.ip) }
+            val routeIp = observedIp.takeIf { validIpv4(it) && (expectedIp == null || expectedIp == it) }
+            val routeBase = routeIp?.takeUnless { localHotspot }?.let { ip ->
+                selectedBaseAtStart?.takeIf { base -> runCatching { java.net.URL(base).host }.getOrNull() == ip }
+                    ?: "http://$ip"
+            }
+            ensureActive()
+            val selectedConfig = selectedBaseAtStart?.takeIf { routeBase == null || routeBase == it }
+                ?.let { DemoClient.gatewayConfigurationBase(it) }
+            ensureActive()
+            val routeConfig = when {
+                routeBase == null -> null
+                routeBase == selectedBaseAtStart -> selectedConfig
+                else -> DemoClient.gatewayConfigurationBase(routeBase)
+            }
+            ensureActive()
+            val identity = if (basicTargetAtStart != null && t.ip == basicTargetAtStart.ip) {
+                basicIdentity ?: DemoClient.probe(t)
+            } else {
+                DemoClient.probe(t)
+            }
+            ensureActive()
+            val receiver = if (basicTargetAtStart != null && t.ip == basicTargetAtStart.ip) {
+                basicReceiver ?: DemoClient.threatStatus(t)
+            } else {
+                DemoClient.threatStatus(t)
+            }
+            // Only initial route discovery can require a different gateway read.
+            val newlyDiscoveredBase = routeBase?.takeIf { it != selectedBaseAtStart }
+            ensureActive()
+            val vpnGateway = newlyDiscoveredBase?.let { DemoClient.threatStatusBase(it) } ?: polledVpnGateway
+            ensureActive()
+            val vpnPhone = newlyDiscoveredBase?.let { DemoClient.localThreatStatusBase(it) } ?: polledVpnPhone
+
+            withContext(Dispatchers.Main) publish@{
+                if (generation != pollGeneration.get() || pathAtComposition != networkPath || actionInProgress.get()) {
+                    return@publish false
+                }
+                // Keep names by address so another endpoint or a later failed probe
+                // cannot overwrite a previously discovered node name.
+                listOfNotNull(basicIdentity, identity).filter { it.reachable && it.nodeName.isNotBlank() }
+                    .forEach { endpointNames = endpointNames + (it.target.ip to it.nodeName) }
+                val previousRouteMessage = demo1RouteMessage
+                // Interpret the receiver using this poll's hotspot evidence, not
+                // the previous composition's hotspot flag.
+                val adoptingRoute = !localHotspot && basicReceiver?.reachable == true && routeIp != null
+                if (!localHotspot && basicTargetAtStart != null && basicReceiver?.reachable == true) {
+                    if (routeIp != null) {
+                        configuredServiceIp = routeIp
+                        selectedGatewayConfig = routeConfig
+                        selectedGatewayFailureCount = if (routeConfig?.reachable == true) 0 else 1
+                        if (routeConfig?.reachable == true) {
+                            verifiedDemo1GatewayIp = routeIp
+                            selectedGatewayName = demoGateways.firstOrNull { it.second == routeIp }?.first
+                                ?: routeConfig.gatewayName.ifBlank { "Gateway $routeIp" }
+                            demo1RouteMessage = "${basicEndpointName} sees $routeIp as its gateway."
+                        } else {
+                            verifiedDemo1GatewayIp = ""
+                            demo1RouteMessage = "${basicEndpointName} sees $routeIp, but its gateway is unavailable: ${routeConfig?.message.orEmpty()}"
+                        }
                     } else {
                         verifiedDemo1GatewayIp = ""
-                        demo1RouteMessage = "${basicEndpointName} sees $routeIp, but its gateway is unavailable: ${routeConfig?.message.orEmpty()}"
+                        demo1RouteMessage = if (expectedIp != null) {
+                            "${basicEndpointName} sees $observedIp; expected $expectedIp. Check routing/NAT."
+                        } else "Endpoint did not report a valid gateway IP."
                     }
-                } else {
+                } else if (!localHotspot && basicTargetAtStart != null) {
                     verifiedDemo1GatewayIp = ""
-                    demo1RouteMessage = if (expectedIp != null) {
-                        "${basicEndpointName} sees $observedIp; expected $expectedIp. Check routing/NAT."
-                    } else "Endpoint did not report a valid gateway IP."
+                    demo1RouteMessage = "Endpoint ${basicTargetAtStart.ip}: " +
+                        DemoClient.endpointProblem(basicIdentity, basicReceiver)
+                } else if (localHotspot) {
+                    verifiedDemo1GatewayIp = ""
+                    demo1RouteMessage = "Direct TaraSec hotspot verified."
                 }
-            } else if (!directHotspotDetected && basicTargetAtStart?.ip == basicTarget?.ip &&
-                basicTargetAtStart != null) {
-                verifiedDemo1GatewayIp = ""
-                demo1RouteMessage = "Endpoint ${basicTargetAtStart.ip}: " +
-                    DemoClient.endpointProblem(basicIdentity, basicReceiver)
-            }
-            if (checkNodes) {
-                lastNodeCheckAt = System.currentTimeMillis()
-                nodeStatuses = nodeResults.filter { it.second.reachable }.toMap()
-                nodeIssues = nodeResults.filterNot { it.second.reachable }
-                    .associate { it.first to it.second.message.ifBlank { "Status unavailable" } }
-            }
-            hotspotIdentity = localIdentity
-            hotspotGatewayConfig = localConfig
-            if (selectedBaseAtStart == selectedServiceBase && selectedConfig?.reachable == true) {
-                selectedGatewayConfig = selectedConfig
-                selectedGatewayFailureCount = 0
-            } else if (selectedBaseAtStart == selectedServiceBase) {
-                selectedGatewayFailureCount += 1
-                // A failed check is not a new gateway state. Preserve the last
-                // confirmed configuration and report the failure separately.
-                if (selectedGatewayConfig?.reachable != true) {
+                if (checkNodes) {
+                    lastNodeCheckAt = System.currentTimeMillis()
+                    nodeStatuses = nodeResults.filter { it.second.reachable }.toMap()
+                    nodeIssues = nodeResults.filterNot { it.second.reachable }
+                        .associate { it.first to it.second.message.ifBlank { "Status unavailable" } }
+                }
+                hotspotIdentity = localIdentity
+                hotspotGatewayConfig = localConfig
+                if (!adoptingRoute && selectedConfig?.reachable == true) {
                     selectedGatewayConfig = selectedConfig
+                    selectedGatewayFailureCount = 0
+                } else if (!adoptingRoute) {
+                    selectedGatewayFailureCount += 1
+                    // A failed check is not a new gateway state. Preserve the last
+                    // confirmed configuration and report the failure separately.
+                    if (selectedGatewayConfig?.reachable != true) {
+                        selectedGatewayConfig = selectedConfig
+                    }
                 }
-            }
-            if (basicTargetAtStart?.ip != basicTarget?.ip) return@runOnUiThread
-            // Publish the latest outcome, including failures. A previous red or
-            // green response must not masquerade as a successful current check.
-            basicReceiverProbe = basicIdentity
-            basicReceiverState = basicReceiver
-            basicReceiverFailureCount = if (basicReceiver?.reachable == true &&
-                basicIdentity?.reachable == true) 0 else basicReceiverFailureCount + 1
-            receiverProbe = identity
-            discoveredName = identity.nodeName
-            localPhoneState = local
-            vpnGatewayState = vpnGateway
-            vpnPhoneState = vpnPhone
-            receiverState = receiver
-            if (after != null) {
-                message = when {
-                    basicTargetAtStart != null &&
-                        DemoClient.endpointProblem(basicIdentity, basicReceiver).isNotBlank() ->
-                        "Endpoint ${basicTargetAtStart.ip}: " +
-                            DemoClient.endpointProblem(basicIdentity, basicReceiver)
-                    basicTargetAtStart != null && routeIp == null ->
-                        demo1RouteMessage
-                    identity.reachable -> after
-                    else -> "Receiving node unavailable: ${identity.message}"
+                // Publish the latest outcome, including failures. A previous red or
+                // green response must not masquerade as a successful current check.
+                basicReceiverProbe = basicIdentity
+                basicReceiverState = basicReceiver
+                basicReceiverFailureCount = if (basicReceiver?.reachable == true &&
+                    basicIdentity?.reachable == true) 0 else basicReceiverFailureCount + 1
+                receiverProbe = identity
+                discoveredName = identity.nodeName
+                localPhoneState = local
+                vpnGatewayState = vpnGateway
+                vpnPhoneState = vpnPhone
+                receiverState = receiver
+                if (after != null || message == previousRouteMessage || message.startsWith("Endpoint ")) {
+                    message = when {
+                        basicTargetAtStart != null &&
+                            DemoClient.endpointProblem(basicIdentity, basicReceiver).isNotBlank() ->
+                            "Endpoint ${basicTargetAtStart.ip}: " +
+                                DemoClient.endpointProblem(basicIdentity, basicReceiver)
+                        basicTargetAtStart != null && !localHotspot && (routeIp == null || routeConfig?.reachable != true) ->
+                            demo1RouteMessage
+                        identity.reachable -> after ?: "Status updated"
+                        else -> "Receiving node unavailable: ${identity.message}"
+                    }
                 }
+                true
             }
         }
     }
 
+    fun resetForNetworkChange(next: DemoNetworkPath) {
+        if (next == networkPath) return
+        // Do not carry a verified gateway or demo result across an Android
+        // network transition, even if both Wi-Fi networks use the same LAN IP.
+        pollGeneration.incrementAndGet()
+        networkPath = next
+        hotspotIdentity = null
+        hotspotGatewayConfig = null
+        selectedGatewayConfig = null
+        selectedGatewayFailureCount = 0
+        configuredServiceIp = expectedGatewayFor(basicTargetIp) ?: automaticGatewayIp
+        selectedGatewayName = demoGateways.firstOrNull { it.second == configuredServiceIp }?.first
+            ?: initialGatewayName
+        verifiedDemo1GatewayIp = ""
+        localPhoneState = null
+        vpnGatewayState = null
+        vpnPhoneState = null
+        receiverState = null
+        receiverProbe = null
+        basicReceiverState = null
+        basicReceiverProbe = null
+        basicReceiverFailureCount = 0
+        nodeStatuses = emptyMap()
+        nodeIssues = emptyMap()
+        lastNodeCheckAt = 0L
+        intendedPhoneState = null
+        completedPhoneState = null
+        auditApproved = false
+        secondsUntilRefresh = 0
+        partnerNetworkDebug = "status=network_changed"
+        demo1RouteMessage = "Network changed. Discovering the selected endpoint and gateway…"
+        if (automaticChecksEnabled) {
+            refreshMessage = "Network changed. Status refreshed."
+            refreshRequest += 1
+            message = "Network changed. Refreshing the demo path…"
+        } else {
+            message = "Network changed. Automatic checks are paused; use Refresh now."
+        }
+    }
+
+    // The same refresh request drives manual and automatic checks. A manual
+    // refresh cancels the previous poll rather than launching a competing one.
     fun refresh(after: String = "Status updated") {
-        Thread { pollAll(after) }.start()
+        resetForNetworkChange(DemoNetworkPath.capture(activity))
+        pollGeneration.incrementAndGet()
+        refreshMessage = after
+        refreshRequest += 1
+        secondsUntilRefresh = 0
+    }
+
+    val onNetworkChanged by rememberUpdatedState<(DemoNetworkPath) -> Unit> { resetForNetworkChange(it) }
+    DisposableEffect(activity, appInForeground) {
+        if (!appInForeground) {
+            onDispose { }
+        } else {
+            val manager = activity.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val listening = AtomicBoolean(true)
+            fun sample() {
+                // Connectivity callbacks run on a system thread. Sample fresh
+                // link properties and update Compose state on the UI thread.
+                activity.runOnUiThread {
+                    if (listening.get()) onNetworkChanged(DemoNetworkPath.capture(activity))
+                }
+            }
+            fun callback() = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) = sample()
+                override fun onLost(network: Network) = sample()
+                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) = sample()
+                override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) = sample()
+            }
+            val defaultCallback = callback()
+            val transportCallback = callback()
+            val transportRequest = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+                .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .build()
+            manager.registerDefaultNetworkCallback(defaultCallback)
+            manager.registerNetworkCallback(transportRequest, transportCallback)
+            sample() // Also detect changes that happened while the app was backgrounded.
+            onDispose {
+                listening.set(false)
+                manager.unregisterNetworkCallback(defaultCallback)
+                manager.unregisterNetworkCallback(transportCallback)
+            }
+        }
     }
 
     // Selecting an endpoint must resolve its route even when automatic checks
@@ -421,6 +537,11 @@ fun DemoPanel(
 
     fun setPhoneState(infected: Boolean) {
         if (busy) return
+        val currentPath = DemoNetworkPath.capture(activity)
+        if (currentPath != pathAtComposition) {
+            resetForNetworkChange(currentPath)
+            return
+        }
         val base = demo1ControlBase() ?: run {
             message = "No TaraSec gateway is currently available for this phone."
             return
@@ -432,7 +553,7 @@ fun DemoPanel(
         automaticChecksEnabled = true
         busy = true
         actionInProgress.set(true)
-        pollGeneration.incrementAndGet()
+        val actionGeneration = pollGeneration.incrementAndGet()
         message = if (infected) {
             "Demo 1: marking this phone infected through $gatewayLabel…"
         } else {
@@ -451,6 +572,7 @@ fun DemoPanel(
             val updatedGateway = DemoClient.threatStatusBase(base)
             val updatedGatewayPhone = DemoClient.localThreatStatusBase(base)
             activity.runOnUiThread {
+                if (actionGeneration != pollGeneration.get()) return@runOnUiThread
                 if (usingDirectHotspot) {
                     localPhoneState = updatedGatewayPhone
                 } else {
@@ -473,6 +595,13 @@ fun DemoPanel(
             }
 
             activity.runOnUiThread {
+                if (actionGeneration != pollGeneration.get()) {
+                    // The request already sent to the old gateway cannot be
+                    // undone here. Never publish it as the new path's state.
+                    busy = false
+                    actionInProgress.set(false)
+                    return@runOnUiThread
+                }
                 lastNodeCheckAt = System.currentTimeMillis()
                 nodeStatuses = updatedNodes.filter { it.second.reachable }.toMap()
                 nodeIssues = updatedNodes.filterNot { it.second.reachable }
@@ -492,9 +621,9 @@ fun DemoPanel(
 
     val demo1StartupBase = demo1ControlBase()
     LaunchedEffect(demo1StartupBase, showDemo1, showDemo2, showDemo3, showDemo4, showLegacyDemo4, showDemo5,
-        appInForeground, busy) {
+        appInForeground, automaticChecksEnabled, busy) {
         if (showDemo1 && !showDemo2 && !showDemo3 && !showDemo4 && !showLegacyDemo4 && !showDemo5 &&
-            appInForeground && !busy && demo1StartupBase != null &&
+            appInForeground && automaticChecksEnabled && !busy && demo1StartupBase != null &&
             demo1StartupBase !in demo1StartedGateways) {
             // The existing request explicitly sends demo=1. The gateway clears
             // DEMO rows only; it must leave genuine infection records intact.
@@ -502,42 +631,38 @@ fun DemoPanel(
         }
     }
 
-    DisposableEffect(
-        localGatewayBase,
+    LaunchedEffect(
+        networkPath,
         selectedServiceBase,
+        directHotspotDetected,
+        configuredTargets.map { it.ip },
         targetIp,
         basicTarget?.ip,
         automaticChecksEnabled,
-        appInForeground
+        appInForeground,
+        busy,
+        refreshRequest
     ) {
-        if (!automaticChecksEnabled || !appInForeground) {
-            secondsUntilRefresh = 0
-            onDispose { }
-        } else {
-            val running = AtomicBoolean(true)
-            val worker = Thread {
-                while (running.get()) {
-                    if (!actionInProgress.get()) {
-                        pollAll(isCurrent = { running.get() })
-                    }
-                    // Each full check already waits for the receiver's fresh
-                    // traffic evidence. Keep the gap between checks short so
-                    // a late Gouda report is seen on the next pass.
-                    activity.runOnUiThread { secondsUntilRefresh = 1 }
-                    try {
-                        Thread.sleep(1000L)
-                    } catch (_: InterruptedException) {
-                        return@Thread
-                    }
-                    if (!running.get()) return@Thread
-                    activity.runOnUiThread { secondsUntilRefresh = 0 }
-                }
-            }.also { it.start() }
-            onDispose {
-                running.set(false)
-                worker.interrupt()
+        secondsUntilRefresh = 0
+        if (!appInForeground || busy) return@LaunchedEffect
+        val requested = refreshRequest
+        val manualRefresh = requested != completedRefreshRequest
+        if (!automaticChecksEnabled && !manualRefresh) return@LaunchedEffect
+
+        // Wi-Fi and VPN link callbacks can arrive in a burst. Let the route
+        // settle before probing, while cancelled polls cannot publish.
+        delay(350)
+        var after = refreshMessage.takeIf { manualRefresh }
+        do {
+            if (pollAll(after)) {
+                if (requested == refreshRequest) completedRefreshRequest = requested
+                after = null
             }
-        }
+            if (!automaticChecksEnabled) break
+            secondsUntilRefresh = 1
+            delay(1000)
+            secondsUntilRefresh = 0
+        } while (true)
     }
 
     val phoneState = activePhoneState()
@@ -1182,7 +1307,12 @@ fun DemoPanel(
             }
         }
 
-        PartnerNetworkStatus(baseUrl = "http://100.68.126.0", gatewayControlBase = activeControlBase(), onStatus = { partnerNetworkDebug = it })
+        val partnerPath = networkPath
+        val partnerGatewayBase = demo1ControlBase()
+        key(partnerPath, partnerGatewayBase) {
+            PartnerNetworkStatus(baseUrl = "http://100.68.126.0", gatewayControlBase = partnerGatewayBase,
+                onStatus = { if (partnerPath == networkPath) partnerNetworkDebug = it })
+        }
         OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { showDemo5 = !showDemo5 }) {
             Text((if (showDemo5) "▼ " else "▶ ") + "Demo 5 · Partner loses tagging")
         }
