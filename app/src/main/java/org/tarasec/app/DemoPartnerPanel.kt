@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -36,6 +37,10 @@ fun PartnerNetworkStatus(baseUrl: String, gatewayControlBase: String?, onStatus:
                 status = fresh
                 callback(fresh.toString())
                 failure = ""
+            } catch (e: CancellationException) {
+                // Route changes cancel the old query; do not publish its
+                // cancellation as a status failure on the new gateway.
+                throw e
             } catch (e: Exception) { failure = e.message ?: "DB status unavailable"; callback(JSONObject().put("ok", false).put("error", failure).put("stale", true).toString()) }
             delay(5000)
         }
