@@ -524,14 +524,15 @@ fun DemoPanel(
         }
     }
 
-    // Selecting an endpoint must resolve its route even when automatic checks
-    // were paused after a previous demo result.
+    // Follow the available endpoint list, without turning a paused automatic
+    // check back on when the network changes underneath it. Explicit endpoint
+    // selection below still requests a one-shot refresh while paused.
     LaunchedEffect(basicTarget?.ip) {
         if (basicTarget != null) {
             target = basicTarget
             targetIp = basicTarget.ip
             discoveredName = basicTarget.name
-            refresh("${basicTarget.name} route checked")
+            if (automaticChecksEnabled) refresh("${basicTarget.name} route checked")
         }
     }
 
@@ -816,6 +817,7 @@ fun DemoPanel(
                                     discoveredName = endpoint.name
                                     basicReceiverProbe = null
                                     basicReceiverState = null
+                                    if (!automaticChecksEnabled) refresh("${endpoint.name} route checked")
                                 }
                             ) {
                                 val status = if (endpoint.ip == basicTarget?.ip) basicReceiverState else nodeStatuses[endpoint.ip]
@@ -849,6 +851,7 @@ fun DemoPanel(
                                             intendedPhoneState = null
                                             completedPhoneState = null
                                             demo1RouteMessage = "Discovering the next endpoint and its gateway…"
+                                            if (!automaticChecksEnabled) refresh("Endpoint selection updated")
                                         }
                                         secondsUntilRefresh = 0
                                         message = "Removed ${endpoint.name} from Demo 1. Saved server connections are unchanged."
@@ -925,6 +928,7 @@ fun DemoPanel(
                                 secondsUntilRefresh = 0
                                 demo1RouteMessage = "Discovering endpoint $requestedIp and its gateway…"
                                 message = "Checking endpoint $requestedIp for TaraSec demo APIs…"
+                                if (!automaticChecksEnabled) refresh("Endpoint route checked")
                             }
                         ) {
                             Text("Use this endpoint")
@@ -979,6 +983,10 @@ fun DemoPanel(
                     enabled = !busy,
                     onClick = {
                         automaticChecksEnabled = !automaticChecksEnabled
+                        if (!automaticChecksEnabled) {
+                            pollGeneration.incrementAndGet()
+                            completedRefreshRequest = refreshRequest
+                        }
                         intendedPhoneState = null
                         secondsUntilRefresh = 0
                         message = if (automaticChecksEnabled) {
