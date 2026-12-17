@@ -64,6 +64,9 @@ class MyUnitsActivity : ComponentActivity() {
         fun forgetPending(address: String) {
             PendingLinkStore.remove(this, address); pendingLinks = PendingLinkStore.load(this)
         }
+        // Live status of each entered address: checked when My units opens and on Check again.
+        var pendingStatus by remember { mutableStateOf<Map<String,String>>(emptyMap()) }
+        var pendingCheck by remember { mutableStateOf(0) }
         var pairing by remember { mutableStateOf("") }
         var manual by remember { mutableStateOf(false) }
         var message by remember { mutableStateOf("") }
@@ -120,70 +123,7 @@ class MyUnitsActivity : ComponentActivity() {
             }
         }
 
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                Text("My units",style=MaterialTheme.typography.headlineMedium)
-                TextButton(onClick={ finish() }) { Text("Back") }
-            }
-            Text("Your nodes and installations, with the access granted to your account.")
-            Button(enabled=!busy && !accountBusy,onClick={showAdd=true}) { Text("Add a unit or server") }
-            if(waiting.isNotEmpty()) Text("Waiting for approval",style=MaterialTheme.typography.titleMedium)
-            waiting.forEach { base ->
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                        Text(base,style=MaterialTheme.typography.titleMedium)
-                        Button(enabled=!busy && !accountBusy,onClick={openManagement(base)}) { Text("Check approval") }
-                    }
-                }
-            }
-            // Entered addresses stay here until removed or linked, even if linking could not finish yet.
-            val notLinked = PendingLinkRules.visible(pendingLinks,
-                units.map { it.gateway } + installations.map { it.managementBaseUrl } + servers.map { it.url } + waiting) { address ->
-                try { MyUnitsClient.gatewayOrigin(address) } catch (_: Exception) { null }
-            }
-            if(notLinked.isNotEmpty()) Text("Not linked yet",style=MaterialTheme.typography.titleMedium)
-            notLinked.forEach { pending ->
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                        Text(pending.name.ifBlank { pending.address },style=MaterialTheme.typography.titleMedium)
-                        if(pending.name.isNotBlank()) Text(pending.address,style=MaterialTheme.typography.bodySmall)
-                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                            Button(enabled=!busy && !accountBusy,onClick={ gateway=pending.address; showAdd=true }) { Text("Continue linking") }
-                            OutlinedButton(enabled=!busy && !accountBusy,onClick={ forgetPending(pending.address) }) { Text("Remove") }
-                        }
-                    }
-                }
-            }
-            if(servers.isNotEmpty()) Text("Servers",style=MaterialTheme.typography.titleMedium)
-            servers.forEach { server ->
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                        Text(server.name,style=MaterialTheme.typography.titleMedium)
-                        Text(server.url,style=MaterialTheme.typography.bodySmall)
-                        Button(enabled=!busy && !accountBusy,onClick={openServer(server)}) { Text("Manage") }
-                    }
-                }
-            }
-            if(standaloneInstallations.isNotEmpty()) Text("Managed installations",style=MaterialTheme.typography.titleMedium)
-            standaloneInstallations.forEach { installation ->
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                        Text(installation.name,style=MaterialTheme.typography.titleMedium)
-                        Text(installation.managementBaseUrl,style=MaterialTheme.typography.bodySmall)
-                        Text("Manager permission is checked when you open the installation.",style=MaterialTheme.typography.bodySmall)
-                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                            Button(enabled=!busy && !accountBusy,onClick={
-                                InstallationStore.setSelected(this@MyUnitsActivity,installation.id)
-                                startActivity(Intent(this@MyUnitsActivity,MainActivity::class.java)
-                                    .putExtra(CONSOLE_DESTINATION_EXTRA,TaraMenuDestination.STATUS_UNITS.name))
-                            }) { Text("Manage") }
-                        }
-                    }
-                }
-            }
-            if(showAdd) {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        val addPanel: @Composable () -> Unit = {
                             UnitAccountPanel(
                                 context=this@MyUnitsActivity,
                                 version=version,
@@ -227,6 +167,121 @@ class MyUnitsActivity : ComponentActivity() {
                                 }
                             }
                         TextButton(enabled=!busy && !accountBusy,onClick={showAdd=false;manual=false}) { Text("Cancel") }
+        }
+
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+                Text("My units",style=MaterialTheme.typography.headlineMedium)
+                TextButton(onClick={ finish() }) { Text("Back") }
+            }
+            Text("Your nodes and installations, with the access granted to your account.")
+            Button(enabled=!busy && !accountBusy,onClick={showAdd=true}) { Text("Add a unit or server") }
+            // One fixed place for the linking steps, titled with the node they are for, so they
+            // are never mistaken for another node's. The node's own card is hidden while open.
+            if(showAdd) {
+                val linking = pendingLinks.firstOrNull { PendingLinkRules.key(it.address)==PendingLinkRules.key(gateway) }
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        if(linking!=null) {
+                            Text("Linking ${linking.name.ifBlank { linking.address }}",style=MaterialTheme.typography.titleMedium)
+                            Text("Status: " + (pendingStatus[linking.address] ?: "Not checked yet"))
+                            if(linking.lastStep.isNotBlank()) Text("Last step: ${linking.lastStep}",style=MaterialTheme.typography.bodySmall)
+                        }
+                        addPanel()
+                    }
+                }
+            }
+            if(waiting.isNotEmpty()) Text("Waiting for approval",style=MaterialTheme.typography.titleMedium)
+            waiting.forEach { base ->
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Text(base,style=MaterialTheme.typography.titleMedium)
+                        Button(enabled=!busy && !accountBusy,onClick={openManagement(base)}) { Text("Check approval") }
+                    }
+                }
+            }
+            // Entered addresses stay here until removed or linked, even if linking could not finish yet.
+            val notLinked = PendingLinkRules.visible(pendingLinks,
+                units.map { it.gateway } + installations.map { it.managementBaseUrl } + servers.map { it.url } + waiting) { address ->
+                try { MyUnitsClient.gatewayOrigin(address) } catch (_: Exception) { null }
+            }
+            LaunchedEffect(notLinked.map { it.address + "\n" + it.lastStep }, accountId, version, pendingCheck) {
+                notLinked.forEach { pending ->
+                    pendingStatus = pendingStatus + (pending.address to "Checking…")
+                    val check = withContext(Dispatchers.IO) {
+                        try { MyUnitsClient.checkPending(this@MyUnitsActivity, accountId, pending.address) }
+                        catch (e: Exception) { PendingCheck("", e.message ?: "The node did not answer. Status is unknown.") }
+                    }
+                    if (check.name.isNotBlank() && check.name != pending.name) {
+                        PendingLinkStore.add(this@MyUnitsActivity, pending.address, check.name)
+                        pendingLinks = PendingLinkStore.load(this@MyUnitsActivity)
+                    }
+                    pendingStatus = pendingStatus + (pending.address to check.status)
+                    // An approval given elsewhere completes the link without another tap.
+                    if (check.approved && accountId != null) {
+                        val linked = withContext(Dispatchers.IO) {
+                            try { Result.success(MyUnitsClient.sync(this@MyUnitsActivity, accountId, pending.address)) }
+                            catch (e: Exception) { Result.failure(e) }
+                        }
+                        linked.onSuccess {
+                            units = it; forgetPending(pending.address); message = "Linked ${check.name.ifBlank { pending.address }}."
+                            if (PendingLinkRules.key(gateway)==PendingLinkRules.key(pending.address)) { showAdd=false; gateway="" }
+                        }
+                        linked.onFailure { e ->
+                            PendingLinkStore.note(this@MyUnitsActivity, pending.address, e.message ?: "Finishing the link failed.")
+                            pendingLinks = PendingLinkStore.load(this@MyUnitsActivity)
+                            pendingStatus = pendingStatus + (pending.address to "Approved, but finishing the link failed.")
+                        }
+                    }
+                }
+                // While a created request waits for approval, keep checking: the link finishes
+                // on its own as soon as it is approved, wherever the approval was given.
+                val stored = PendingLinkStore.load(this@MyUnitsActivity)
+                val awaiting = stored.any { p -> p.lastStep.startsWith("Request created") &&
+                    notLinked.any { PendingLinkRules.key(it.address)==PendingLinkRules.key(p.address) } }
+                if (awaiting) { kotlinx.coroutines.delay(15_000); pendingCheck++ }
+            }
+            val notLinkedCards = notLinked.filterNot { showAdd && PendingLinkRules.key(it.address)==PendingLinkRules.key(gateway) }
+            if(notLinkedCards.isNotEmpty()) Text("Not linked yet",style=MaterialTheme.typography.titleMedium)
+            notLinkedCards.forEach { pending ->
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Text(pending.name.ifBlank { pending.address },style=MaterialTheme.typography.titleMedium)
+                        if(pending.name.isNotBlank()) Text(pending.address,style=MaterialTheme.typography.bodySmall)
+                        Text("Status: " + (pendingStatus[pending.address] ?: "Not checked yet"))
+                        if(pending.lastStep.isNotBlank()) Text("Last step: ${pending.lastStep}",style=MaterialTheme.typography.bodySmall)
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            Button(enabled=!busy && !accountBusy,onClick={ gateway=pending.address; showAdd=true }) { Text("Continue linking") }
+                            OutlinedButton(enabled=!busy && !accountBusy,onClick={ forgetPending(pending.address) }) { Text("Remove") }
+                        }
+                        TextButton(enabled=!busy && !accountBusy,onClick={ pendingCheck++ }) { Text("Check again") }
+                    }
+                }
+            }
+            if(servers.isNotEmpty()) Text("Servers",style=MaterialTheme.typography.titleMedium)
+            servers.forEach { server ->
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Text(server.name,style=MaterialTheme.typography.titleMedium)
+                        Text(server.url,style=MaterialTheme.typography.bodySmall)
+                        Button(enabled=!busy && !accountBusy,onClick={openServer(server)}) { Text("Manage") }
+                    }
+                }
+            }
+            if(standaloneInstallations.isNotEmpty()) Text("Managed installations",style=MaterialTheme.typography.titleMedium)
+            standaloneInstallations.forEach { installation ->
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Text(installation.name,style=MaterialTheme.typography.titleMedium)
+                        Text(installation.managementBaseUrl,style=MaterialTheme.typography.bodySmall)
+                        Text("Manager permission is checked when you open the installation.",style=MaterialTheme.typography.bodySmall)
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            Button(enabled=!busy && !accountBusy,onClick={
+                                InstallationStore.setSelected(this@MyUnitsActivity,installation.id)
+                                startActivity(Intent(this@MyUnitsActivity,MainActivity::class.java)
+                                    .putExtra(CONSOLE_DESTINATION_EXTRA,TaraMenuDestination.STATUS_UNITS.name))
+                            }) { Text("Manage") }
+                        }
                     }
                 }
             }

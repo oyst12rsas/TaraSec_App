@@ -56,17 +56,24 @@ fun UnitAccountPanel(
 
     fun accountTask(onSuccess: () -> Unit = {}, work: () -> String) {
         if (working || externalBusy) return
+        val address = gateway
+        // Each step's outcome stays on the address's card in My units, for debugging.
+        fun note(step: String) {
+            if (address.isNotBlank() && step.isNotBlank()) { PendingLinkStore.note(context, address, step); onPendingChanged() }
+        }
         scope.launch {
             working = true
             onWorkingChanged(true)
             try {
                 message = withContext(Dispatchers.IO) { work() }
                 services = ServiceDiscovery.selected(context)
+                note(message)
                 onSuccess()
                 onAccountChanged()
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 message = e.message ?: "Account service request failed."
+                note(message)
             } finally { working = false; onWorkingChanged(false) }
         }
     }
@@ -142,7 +149,7 @@ fun UnitAccountPanel(
                         PendingLinkStore.add(context,input,nodeName)
                         checkedProvider=accountServices.identity
                         ServiceDiscovery.select(context,accountServices)
-                        ""
+                        "Found $nodeName."
                     }
                 }) { Text(if(working) "Checking address…" else "Continue") }
             }
@@ -163,19 +170,20 @@ fun UnitAccountPanel(
                             val request=MyUnitsClient.requestGateway(context,account,input)
                             approvalUrl=request.getString("approval_url")
                             confirmationCode=request.getString("confirmation_code")
-                            "Request created. Approve it using the account service administrator approval."
+                            "Request created, code $confirmationCode. Approve it using the account service administrator approval."
                         }
                     }) { Text(if(working) "Requesting…" else "Request app link") }
                 } else {
                     Text("Confirmation code: $confirmationCode",style=MaterialTheme.typography.titleMedium)
-                    Text("Open the approval page on this phone or any computer with a browser. Sign in with the Google account of a node administrator and approve only if the code matches. The request waits one week for approval.")
+                    Text("Open the approval page on this phone or any computer with a browser. Sign in with the Google account of a node administrator and approve only if the code matches. The request waits one week for approval; the link finishes on its own once it is approved.")
                     Button(enabled=!working && !externalBusy,onClick={context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(approvalUrl)))}) { Text("Open approval page") }
                     OutlinedButton(enabled=!working && !externalBusy,onClick={
                         val clipboard=context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         clipboard.setPrimaryClip(ClipData.newPlainText("TaraSec app approval URL",approvalUrl))
                         message="Approval link copied."
                     }) { Text("Copy approval link") }
-                    Button(enabled=!working && !externalBusy,onClick=onAddLinkedNodes) { Text(if(externalBusy) "Checking…" else "Finish linking") }
+                    // My units checks every 15 seconds and finishes the link once it is approved.
+                    Text("Waiting for approval. The link finishes on its own once it is approved.")
                     TextButton(enabled=!working && !externalBusy,onClick={approvalUrl="";confirmationCode="";message=""}) { Text("Start a new request") }
                 }
 
