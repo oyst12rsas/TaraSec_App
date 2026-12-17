@@ -168,7 +168,7 @@ fun UnitAccountPanel(
                     }) { Text(if(working) "Requesting…" else "Request app link") }
                 } else {
                     Text("Confirmation code: $confirmationCode",style=MaterialTheme.typography.titleMedium)
-                    Text("Open the approval page on this phone or any computer with a browser. Sign in with the Google account of a node administrator and approve only if the code matches. The request expires after ten minutes.")
+                    Text("Open the approval page on this phone or any computer with a browser. Sign in with the Google account of a node administrator and approve only if the code matches. The request waits one week for approval.")
                     Button(enabled=!working && !externalBusy,onClick={context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(approvalUrl)))}) { Text("Open approval page") }
                     OutlinedButton(enabled=!working && !externalBusy,onClick={
                         val clipboard=context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
