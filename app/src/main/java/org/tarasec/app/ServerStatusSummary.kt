@@ -16,7 +16,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Status of a special managed server (taransvar docs/MANAGED_SERVER.md), format tarasec.server_status.v1. */
-data class ServerCheck(val title: String, val state: String, val detail: String)
+data class ServerCheck(val title: String, val state: String, val detail: String, val always: Boolean = false)
 
 data class ServerRole(val title: String, val checks: List<ServerCheck>)
 
@@ -36,7 +36,7 @@ object ServerStatusRules {
         if (json.optString("schema") != "tarasec.server_status.v1") return null
         val roles = objects(json.optJSONArray("roles"), 20).map { role ->
             ServerRole(role.optString("title").take(60), objects(role.optJSONArray("checks"), 40).map {
-                ServerCheck(it.optString("title").take(60), state(it), it.optString("detail").take(200))
+                ServerCheck(it.optString("title").take(60), state(it), it.optString("detail").take(200), it.optBoolean("always", false))
             })
         }
         // A missing "stale" is treated as stale: old results must not look current.
@@ -49,6 +49,18 @@ object ServerStatusRules {
         "fail" -> "Failed"
         else -> "Unknown"
     }
+
+    /** What is worth showing: problems, and lines the server marks "always" (such as AI request counts).
+     *  Ok lines are hidden. When the status is out of date, everything is shown: nothing is known to be ok. */
+    fun shown(status: ServerStatus): List<ServerRole> =
+        if (status.stale) status.roles
+        else status.roles.map { role -> role.copy(checks = role.checks.filter { it.state != "ok" || it.always }) }
+            .filter { it.checks.isNotEmpty() }
+
+    /** How many ok lines are hidden, for a short note under the list. */
+    fun hiddenOk(status: ServerStatus): Int =
+        status.roles.sumOf { role -> role.checks.count { it.state == "ok" } } -
+            shown(status).sumOf { role -> role.checks.count { it.state == "ok" } }
 
     fun headline(status: ServerStatus): String =
         if (status.stale) "Status is out of date: the checks stopped ${status.ageSeconds / 60} min ago"
@@ -68,7 +80,7 @@ fun ServerStatusSummary(status: ServerStatus) {
     Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(ServerStatusRules.headline(status), style = MaterialTheme.typography.titleSmall,
             color = stateColor(status.state, status.stale))
-        status.roles.forEach { role ->
+        ServerStatusRules.shown(status).forEach { role ->
             Text(role.title, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))
             role.checks.forEach { check ->
                 Text(buildAnnotatedString {
@@ -79,5 +91,8 @@ fun ServerStatusSummary(status: ServerStatus) {
                 }, style = MaterialTheme.typography.bodySmall)
             }
         }
+        val hidden = ServerStatusRules.hiddenOk(status)
+        if (hidden > 0) Text("$hidden other checks are OK.", style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(top = 6.dp))
     }
 }
