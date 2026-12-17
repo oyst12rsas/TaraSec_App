@@ -156,6 +156,8 @@ private fun TaraSecApp(initialDestination: String?) {
     var assistanceStatus by remember { mutableStateOf("No assistance request submitted") }
     var assistanceItems by remember { mutableStateOf<List<AssistanceRequestItem>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
+    // Automatic approval checks run in the background: they never disable buttons or flash status.
+    var polling by remember { mutableStateOf(false) }
 
     var threatStates by remember { mutableStateOf<Map<String, InstallationThreatState>>(emptyMap()) }
 
@@ -193,8 +195,8 @@ private fun TaraSecApp(initialDestination: String?) {
         if (linkedUnitKey == null && directBase != null) InstallationStore.addPending(activity, directBase)
     }
 
-    fun managerRequest(action: String, googleProof: String? = null) {
-        if (busy) return
+    fun managerRequest(action: String, googleProof: String? = null, quiet: Boolean = false) {
+        if (busy || polling) return
         // Reopening or tapping again must resume the saved request, not create another.
         if (action == "request" && managerRequestId != null) {
             managerRequest("status")
@@ -225,9 +227,9 @@ private fun TaraSecApp(initialDestination: String?) {
             managerStatus = "Server verification is pending. Use Continue server verification if you need to reopen it."
             return
         }
-        busy = true
+        if (quiet) polling = true else busy = true
         if (action == "login") managerNeedsApproval = false
-        managerStatus = when (action) {
+        if (!quiet) managerStatus = when (action) {
             "login" -> "Connecting to ${selectedInstallation?.name ?: registrationName.ifBlank { "installation" }}…"
             "session" -> "Checking management session…"
             else -> "Checking management access…"
@@ -282,7 +284,7 @@ private fun TaraSecApp(initialDestination: String?) {
                             managementPairing = null; managementGrant = null
                             managerAuthenticated = false; threatStates = emptyMap()
                             managerStatus = "Approvals confirmed. Continuing server verification using your Google session…"
-                            busy = false
+                            busy = false; polling = false
                         }
                         return@Thread
                     }
@@ -394,7 +396,7 @@ private fun TaraSecApp(initialDestination: String?) {
                             managerStatus = if (managerAuthenticated) "Manager session is active." else "No active manager session."
                         }
                     }
-                    busy = false
+                    busy = false; polling = false
                     // Registration and credential storage still happen only after
                     // the gateway accepts login with both approvals complete.
                     if (action == "status" && json.optBoolean("active", false) &&
@@ -408,7 +410,7 @@ private fun TaraSecApp(initialDestination: String?) {
                     if (action == "status" && !managerRequestUnavailable) managerRequestStatusKnown = false
                     if (action == "login" || action == "session") managerAuthenticated = false
                     managerStatus = "Management connection failed: ${ConnectionProblem.message(activity, e, base, e.javaClass.simpleName)}"
-                    busy = false
+                    busy = false; polling = false
                 }
             } finally {
                 connection?.disconnect()
@@ -521,9 +523,9 @@ private fun TaraSecApp(initialDestination: String?) {
         }
     }
     val refreshApproval by rememberUpdatedState(newValue = {
-        if (managementBinding.isBlank() && !busy && !managerAuthenticated && !managerRejected && !managerRequestUnavailable &&
+        if (managementBinding.isBlank() && !busy && !polling && !managerAuthenticated && !managerRejected && !managerRequestUnavailable &&
             managerRequestId != null && managerRequestToken.isNotBlank()) {
-            managerRequest("status")
+            managerRequest("status", quiet = true)
         }
     })
     LaunchedEffect(foreground, managerRequestId, managerRequestToken,
