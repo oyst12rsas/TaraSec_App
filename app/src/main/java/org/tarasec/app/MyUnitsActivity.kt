@@ -60,6 +60,10 @@ class MyUnitsActivity : ComponentActivity() {
         var gatewayExample by remember { mutableStateOf("") }
         var gatewayDiscoveryMessage by remember { mutableStateOf("Checking your IP with the DB server…") }
         var showAdd by rememberSaveable { mutableStateOf(false) }
+        var pendingLinks by remember(version) { mutableStateOf(PendingLinkStore.load(this)) }
+        fun forgetPending(address: String) {
+            PendingLinkStore.remove(this, address); pendingLinks = PendingLinkStore.load(this)
+        }
         var pairing by remember { mutableStateOf("") }
         var manual by remember { mutableStateOf(false) }
         var message by remember { mutableStateOf("") }
@@ -132,6 +136,24 @@ class MyUnitsActivity : ComponentActivity() {
                     }
                 }
             }
+            // Entered addresses stay here until removed or linked, even if linking could not finish yet.
+            val notLinked = PendingLinkRules.visible(pendingLinks,
+                units.map { it.gateway } + installations.map { it.managementBaseUrl } + servers.map { it.url } + waiting) { address ->
+                try { MyUnitsClient.gatewayOrigin(address) } catch (_: Exception) { null }
+            }
+            if(notLinked.isNotEmpty()) Text("Not linked yet",style=MaterialTheme.typography.titleMedium)
+            notLinked.forEach { pending ->
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Text(pending.name.ifBlank { pending.address },style=MaterialTheme.typography.titleMedium)
+                        if(pending.name.isNotBlank()) Text(pending.address,style=MaterialTheme.typography.bodySmall)
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            Button(enabled=!busy && !accountBusy,onClick={ gateway=pending.address; showAdd=true }) { Text("Continue linking") }
+                            OutlinedButton(enabled=!busy && !accountBusy,onClick={ forgetPending(pending.address) }) { Text("Remove") }
+                        }
+                    }
+                }
+            }
             if(servers.isNotEmpty()) Text("Servers",style=MaterialTheme.typography.titleMedium)
             servers.forEach { server ->
                 Card(Modifier.fillMaxWidth()) {
@@ -179,14 +201,16 @@ class MyUnitsActivity : ComponentActivity() {
                                     val input=gateway
                                     if(currentAccount!=null) runTask {
                                         val result=MyUnitsClient.sync(this@MyUnitsActivity,currentAccount,input)
-                                        runOnUiThread { units=result; statuses=emptyMap(); errors=emptyMap(); showAdd=false }
+                                        runOnUiThread { units=result; statuses=emptyMap(); errors=emptyMap(); showAdd=false; forgetPending(input) }
                                     }
                                 },
                                 onServerAdded={ added ->
+                                    forgetPending(gateway)
                                     servers=ManagedServers.load(this@MyUnitsActivity); gateway=""; showAdd=false; message="Connected to ${added.name}."
                                     openServer(added)
                                 },
-                                onTaraSecServer={ base -> gateway=""; showAdd=false; message=""; openManagement(base) }
+                                onTaraSecServer={ base -> forgetPending(gateway); gateway=""; showAdd=false; message=""; openManagement(base) },
+                                onPendingChanged={ pendingLinks=PendingLinkStore.load(this@MyUnitsActivity) }
                             )
                             if(signedIn && accountId!=null) {
                                 TextButton(enabled=!busy && !accountBusy,onClick={manual=!manual}) { Text(if(manual) "Hide advanced" else "Advanced") }

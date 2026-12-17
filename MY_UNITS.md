@@ -10,6 +10,11 @@ This is unit-owner access, separate from gateway-manager authorization.
 3. Return to **My units** and tap **Add linked nodes**. Repeat for other gateways.
 4. Name units and use **Check status** for each. Offline units stay saved.
 
+An address entered under **Add a unit or server** is saved as soon as you press
+**Continue** and listed under **Not linked yet** until it is linked or you tap
+**Remove**, even if sign-in, approval or the node itself is not ready yet.
+**Continue linking** reopens the step with that address.
+
 The gateway must serve HTTPS with a trusted certificate, identify each unit
 unambiguously from a recent canonical local address, and have its Google origin
 and login URI registered. A reverse proxy that hides all local client addresses
