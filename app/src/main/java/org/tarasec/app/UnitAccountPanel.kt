@@ -35,7 +35,8 @@ fun UnitAccountPanel(
     onWorkingChanged: (Boolean) -> Unit,
     onAddLinkedNodes: () -> Unit,
     onServerAdded: (ManagedServer) -> Unit,
-    onTaraSecServer: (String) -> Unit
+    onTaraSecServer: (String) -> Unit,
+    onPendingChanged: () -> Unit = {}
 ) {
     var services by remember(version) { mutableStateOf(ServiceDiscovery.selected(context)) }
     var working by remember { mutableStateOf(false) }
@@ -105,6 +106,9 @@ fun UnitAccountPanel(
             checkedGateway != gateway || checkedProvider != services.identity || gateway.isBlank() -> {
                 Button(enabled=!working && !externalBusy && gateway.isNotBlank(), onClick={
                     val input=gateway
+                    // Kept in My units until removed or linked, whatever happens next.
+                    PendingLinkStore.add(context,input)
+                    onPendingChanged()
                     var found: Pair<ManagedServerTarget,String>?=null
                     var fullServer: String?=null
                     accountTask(onSuccess={
@@ -135,6 +139,7 @@ fun UnitAccountPanel(
                         }
                         val accountServices=ServiceDiscovery.parse(meta.getJSONObject("account_services"))
                         nodeName=meta.getString("name")
+                        PendingLinkStore.add(context,input,nodeName)
                         checkedProvider=accountServices.identity
                         ServiceDiscovery.select(context,accountServices)
                         ""
@@ -163,7 +168,7 @@ fun UnitAccountPanel(
                     }) { Text(if(working) "Requesting…" else "Request app link") }
                 } else {
                     Text("Confirmation code: $confirmationCode",style=MaterialTheme.typography.titleMedium)
-                    Text("Open the approval page on this phone or any computer with a browser. Sign in with the Google account of a node administrator and approve only if the code matches. The request expires after ten minutes.")
+                    Text("Open the approval page on this phone or any computer with a browser. Sign in with the Google account of a node administrator and approve only if the code matches. The request waits one week for approval.")
                     Button(enabled=!working && !externalBusy,onClick={context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(approvalUrl)))}) { Text("Open approval page") }
                     OutlinedButton(enabled=!working && !externalBusy,onClick={
                         val clipboard=context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
