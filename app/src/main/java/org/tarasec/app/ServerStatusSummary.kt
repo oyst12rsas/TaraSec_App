@@ -16,7 +16,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Status of a special managed server (taransvar docs/MANAGED_SERVER.md), format tarasec.server_status.v1. */
-data class ServerCheck(val title: String, val state: String, val detail: String, val always: Boolean = false)
+data class VmGuest(val name: String, val state: String)
+
+data class ServerCheck(val title: String, val state: String, val detail: String, val always: Boolean = false,
+                       val guests: List<VmGuest>? = null)
 
 data class ServerRole(val title: String, val checks: List<ServerCheck>)
 
@@ -36,7 +39,12 @@ object ServerStatusRules {
         if (json.optString("schema") != "tarasec.server_status.v1") return null
         val roles = objects(json.optJSONArray("roles"), 20).map { role ->
             ServerRole(role.optString("title").take(60), objects(role.optJSONArray("checks"), 40).map {
-                ServerCheck(it.optString("title").take(60), state(it), it.optString("detail").take(200), it.optBoolean("always", false))
+                ServerCheck(it.optString("title").take(60), state(it), it.optString("detail").take(200), it.optBoolean("always", false),
+                    if (role.optString("name") == "vm-host") it.optJSONArray("guests")?.let { list ->
+                        objects(list, 200).map { guest ->
+                            VmGuest(guest.optString("name").take(128), guest.optString("state", "unknown").take(32))
+                        }
+                    } else null)
             })
         }
         // A missing "stale" is treated as stale: old results must not look current.
