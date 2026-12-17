@@ -24,6 +24,21 @@ class ServerStatusRulesTest {
         assertTrue(ServerStatusRules.parse(JSONObject("""{"schema":"tarasec.server_status.v1"}"""))!!.stale)
     }
 
+    @Test fun okLinesAreHiddenExceptThoseMarkedAlways() {
+        val status = ServerStatusRules.parse(JSONObject("""{"schema":"tarasec.server_status.v1","state":"warn","stale":false,
+            "roles":[{"title":"AI dispatcher","checks":[
+              {"title":"Dispatcher","state":"ok","detail":"active"},
+              {"title":"AI requests","state":"ok","detail":"2,205 in 24 h","always":true},
+              {"title":"AI answer quality","state":"warn","detail":"96% without an issue","always":true}]},
+             {"title":"Server","checks":[{"title":"Disk","state":"ok","detail":"40%"}]}]}"""))!!
+        val shown = ServerStatusRules.shown(status)
+        assertEquals(listOf("AI dispatcher"), shown.map { it.title })
+        assertEquals(listOf("AI requests", "AI answer quality"), shown.single().checks.map { it.title })
+        assertEquals(2, ServerStatusRules.hiddenOk(status))
+        // Out of date: nothing is known to be ok, so everything is shown.
+        assertEquals(4, ServerStatusRules.shown(status.copy(stale = true)).sumOf { it.checks.size })
+    }
+
     @Test fun refusesOtherFormats() {
         assertNull(ServerStatusRules.parse(JSONObject("""{"items":[],"latest":3}""")))
     }
