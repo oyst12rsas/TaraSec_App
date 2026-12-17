@@ -161,7 +161,7 @@ object ManagedServers {
         check(reply.code == 200) { "The server answered with HTTP ${reply.code}. Its problems are unknown." }
         val result = ServerOperationsRules.parse(reply.json) ?: error("The server sent a list this app does not understand. Upgrade the app.")
         val key = ServerApprovalKey.public(server.url)
-        if (result.mode == "approve" && result.allowedKey != ServerOperationsRules.keyCode(key)) {
+        if (result.mode in ServerOperationsRules.APPROVING && result.allowedKey != ServerOperationsRules.keyCode(key)) {
             // The key alone gives no rights: the owner must type its code on the server.
             val body = "key=" + URLEncoder.encode(java.util.Base64.getEncoder().encodeToString(key), "UTF-8")
             val sent = call("${server.url}/operations/key", server.pin, token = token, body = body)
