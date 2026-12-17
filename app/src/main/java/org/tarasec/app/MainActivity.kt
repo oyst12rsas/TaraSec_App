@@ -133,6 +133,8 @@ private fun TaraSecApp(initialDestination: String?) {
     var managerRequestToken by remember { mutableStateOf(pending?.optString("token", "").orEmpty()) }
     var managerCredential by remember { mutableStateOf(pending?.optString("credential", "").orEmpty()) }
     var managerEmailVerified by remember { mutableStateOf(false) }
+    // Servers without email confirmation (admin approval plus Google sign-in) report emailRequired=false.
+    var managerEmailRequired by remember { mutableStateOf(true) }
     var managerGatewayApproved by remember { mutableStateOf(false) }
     var managerCredentialReady by remember { mutableStateOf(false) }
     var managerRejected by remember { mutableStateOf(false) }
@@ -168,6 +170,7 @@ private fun TaraSecApp(initialDestination: String?) {
         managerRequestId = null
         managerRequestToken = ""
         managerEmailVerified = false
+        managerEmailRequired = true
         managerGatewayApproved = false
         managerCredentialReady = false
         managerRejected = false
@@ -336,6 +339,7 @@ private fun TaraSecApp(initialDestination: String?) {
                         }
                         "status" -> {
                             managerEmailVerified = json.optBoolean("emailVerified", false)
+                            managerEmailRequired = json.optBoolean("emailRequired", true)
                             managerGatewayApproved = json.optBoolean("gatewayApproved", false)
                             managerCredentialReady = json.optBoolean("credentialReady", false)
                             managerRejected = json.optBoolean("rejected", false)
@@ -823,7 +827,8 @@ private fun TaraSecApp(initialDestination: String?) {
                         Text("${registrationName.ifBlank { "Installation" }} — approval pending")
                         Text(managerStatus)
                         ManagementSignInAction()
-                        Text("Email: ${if (managerEmailVerified) "Confirmed" else "Waiting"} · Admin: ${if (managerGatewayApproved) "Confirmed" else "Waiting"}")
+                        Text(if (managerEmailRequired) "Email: ${if (managerEmailVerified) "Confirmed" else "Waiting"} · Admin: ${if (managerGatewayApproved) "Confirmed" else "Waiting"}"
+                            else "Admin approval: ${if (managerGatewayApproved) "Confirmed" else "Waiting"}")
                         if (approvalUi.needsNewRequest) {
                             Button(onClick = {
                                 SecureCredentialStore.remove(activity, pendingKey)
@@ -982,9 +987,10 @@ private fun TaraSecApp(initialDestination: String?) {
                     } else {
                         Text("${registrationName.ifBlank { linkedUnitName.ifBlank { "Installation" } }} — management approval")
                         Text("Request #$managerRequestId · $managerEmail")
-                        Text("Email verification: ${if (managerEmailVerified) "Confirmed" else "Waiting"}")
+                        if (managerEmailRequired) Text("Email verification: ${if (managerEmailVerified) "Confirmed" else "Waiting"}")
                         Text("Installation admin approval: ${if (managerGatewayApproved) "Confirmed" else "Waiting"}")
-                        Text("The app checks approval automatically. After both confirmations, server verification continues automatically using your Google session.")
+                        Text(if (managerEmailRequired) "The app checks approval automatically. After both confirmations, server verification continues automatically using your Google session."
+                            else "The app checks approval automatically. Once an administrator approves, server verification continues automatically using your Google session.")
                         if (approvalUi.needsNewRequest) {
                             Button(enabled = !busy, onClick = {
                                 SecureCredentialStore.remove(activity, pendingKey)
@@ -1002,7 +1008,7 @@ private fun TaraSecApp(initialDestination: String?) {
                                     android.net.Uri.parse("$base/gatekeeper/index.php?f=main")))
                             }) { Text("Open node approval page") }
                         }
-                        if (approvalUi.canResendEmail) {
+                        if (approvalUi.canResendEmail && managerEmailRequired) {
                             Button(enabled = !busy, onClick = { managerRequest("resend") }) { Text("Resend verification email") }
                         }
                     }
