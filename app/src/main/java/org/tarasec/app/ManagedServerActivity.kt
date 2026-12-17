@@ -101,7 +101,12 @@ class ManagedServerActivity : ComponentActivity() {
             Text(server.url, style = MaterialTheme.typography.bodySmall)
             if (checking) Text("Checking…")
             if (problem.isNotEmpty()) Text(problem, color = MaterialTheme.colorScheme.error)
-            status?.let { ServerStatusSummary(it) }
+            status?.let { snapshot ->
+                ServerStatusSummary(snapshot)
+                snapshot.roles.flatMap { it.checks }.firstNotNullOfOrNull { it.guests }?.let {
+                    VmHostPanel(it, snapshot.stale, snapshot.ageSeconds)
+                }
+            }
             operations?.let { ServerOperationsPanel(it, keyCode, answered, sending || checking, ::decide) }
             if (operationsProblem.isNotEmpty()) Text(operationsProblem, color = MaterialTheme.colorScheme.error)
             Button(enabled = !checking, onClick = { run++ }) { Text("Check status") }
@@ -124,6 +129,41 @@ class ManagedServerActivity : ComponentActivity() {
                     "run there: sudo tarasec-server devices, then sudo tarasec-server revoke with this phone's id.") },
                 confirmButton = { TextButton(onClick = { ManagedServers.remove(this, server.url); finish() }) { Text("Remove") } },
                 dismissButton = { TextButton(onClick = { removing = false }) { Text("Cancel") } })
+        }
+    }
+}
+
+@Composable
+private fun VmHostPanel(guests: List<VmGuest>, stale: Boolean, age: Long) {
+    var showOff by remember { mutableStateOf(false) }
+    val stopped = guests.filter { it.state == "shut off" }
+    Text("Virtual machines", style = MaterialTheme.typography.titleLarge)
+    Text(if (stale) "Last known states · data out of date" else "Collected ${age}s before refresh",
+        style = MaterialTheme.typography.bodySmall)
+    if (guests.isEmpty()) Text("No virtual machines defined.")
+    val groups = listOf(
+        "Other states" to guests.filter { it.state != "running" && it.state != "shut off" },
+        "Running" to guests.filter { it.state == "running" },
+        "Shut off" to stopped
+    )
+    groups.forEach { (title, items) ->
+        if (items.isNotEmpty()) {
+            if (title == "Shut off") {
+                TextButton(onClick = { showOff = !showOff }) {
+                    Text(if (showOff) "Hide shut-off VMs" else "Show ${items.size} shut-off VMs")
+                }
+            } else Text("$title (${items.size})", style = MaterialTheme.typography.titleMedium)
+            if (title != "Shut off" || showOff) items.forEach { guest ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(guest.name, modifier = Modifier.weight(1f))
+                    Text(guest.state, color = when {
+                        stale -> MaterialTheme.colorScheme.onSurfaceVariant
+                        guest.state == "running" -> MaterialTheme.colorScheme.primary
+                        guest.state == "shut off" -> MaterialTheme.colorScheme.onSurfaceVariant
+                        else -> MaterialTheme.colorScheme.error
+                    })
+                }
+            }
         }
     }
 }
