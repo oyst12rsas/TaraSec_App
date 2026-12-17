@@ -31,6 +31,9 @@ data class ServerOperations(
 object ServerOperationsRules {
     private const val SCHEMA = "tarasec.server_operations.v1"
 
+    /** Modes in which this phone can approve a repair ("auto" still asks before restarting the server). */
+    val APPROVING = setOf("approve", "auto")
+
     private fun strings(array: JSONArray?): List<String> = (0 until (array?.length() ?: 0)).map { array!!.getString(it) }
     private fun objects(array: JSONArray?): List<JSONObject> = (0 until (array?.length() ?: 0)).map { array!!.getJSONObject(it) }
 

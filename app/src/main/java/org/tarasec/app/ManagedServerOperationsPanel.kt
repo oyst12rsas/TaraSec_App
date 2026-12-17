@@ -47,9 +47,10 @@ fun ServerOperationsPanel(
                 Text("Inspect only: problems are shown, nothing is changed. To be able to approve repairs here, run on the server:")
                 Command("sudo tarasec-server operations approve")
             }
+            "auto" -> Text("Auto: the server repairs problems by itself and tells you. Restarting the whole server still waits for your approval here.")
         }
         if (operations.stale) Text("The server operations have stopped. This list may be old.", color = MaterialTheme.colorScheme.error)
-        if (operations.mode == "approve" && !allowed) {
+        if (operations.mode in ServerOperationsRules.APPROVING && !allowed) {
             Text("This phone may not approve repairs yet. To allow it, run on the server:")
             Command("sudo tarasec-server allow $keyCode")
         }
