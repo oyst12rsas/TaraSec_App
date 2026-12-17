@@ -64,6 +64,9 @@ class MyUnitsActivity : ComponentActivity() {
         fun forgetPending(address: String) {
             PendingLinkStore.remove(this, address); pendingLinks = PendingLinkStore.load(this)
         }
+        // Live status of each entered address: checked when My units opens and on Check again.
+        var pendingStatus by remember { mutableStateOf<Map<String,String>>(emptyMap()) }
+        var pendingCheck by remember { mutableStateOf(0) }
         var pairing by remember { mutableStateOf("") }
         var manual by remember { mutableStateOf(false) }
         var message by remember { mutableStateOf("") }
@@ -141,16 +144,46 @@ class MyUnitsActivity : ComponentActivity() {
                 units.map { it.gateway } + installations.map { it.managementBaseUrl } + servers.map { it.url } + waiting) { address ->
                 try { MyUnitsClient.gatewayOrigin(address) } catch (_: Exception) { null }
             }
+            LaunchedEffect(notLinked.map { it.address }, accountId, version, pendingCheck) {
+                notLinked.forEach { pending ->
+                    pendingStatus = pendingStatus + (pending.address to "Checking…")
+                    val check = withContext(Dispatchers.IO) {
+                        try { MyUnitsClient.checkPending(this@MyUnitsActivity, accountId, pending.address) }
+                        catch (e: Exception) { PendingCheck("", e.message ?: "The node did not answer. Status is unknown.") }
+                    }
+                    if (check.name.isNotBlank() && check.name != pending.name) {
+                        PendingLinkStore.add(this@MyUnitsActivity, pending.address, check.name)
+                        pendingLinks = PendingLinkStore.load(this@MyUnitsActivity)
+                    }
+                    pendingStatus = pendingStatus + (pending.address to check.status)
+                    // An approval given elsewhere completes the link without another tap.
+                    if (check.approved && accountId != null) {
+                        val linked = withContext(Dispatchers.IO) {
+                            try { Result.success(MyUnitsClient.sync(this@MyUnitsActivity, accountId, pending.address)) }
+                            catch (e: Exception) { Result.failure(e) }
+                        }
+                        linked.onSuccess { units = it; forgetPending(pending.address); message = "Linked ${check.name.ifBlank { pending.address }}." }
+                        linked.onFailure { e ->
+                            PendingLinkStore.note(this@MyUnitsActivity, pending.address, e.message ?: "Finishing the link failed.")
+                            pendingLinks = PendingLinkStore.load(this@MyUnitsActivity)
+                            pendingStatus = pendingStatus + (pending.address to "Approved, but finishing the link failed.")
+                        }
+                    }
+                }
+            }
             if(notLinked.isNotEmpty()) Text("Not linked yet",style=MaterialTheme.typography.titleMedium)
             notLinked.forEach { pending ->
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                         Text(pending.name.ifBlank { pending.address },style=MaterialTheme.typography.titleMedium)
                         if(pending.name.isNotBlank()) Text(pending.address,style=MaterialTheme.typography.bodySmall)
+                        Text("Status: " + (pendingStatus[pending.address] ?: "Not checked yet"))
+                        if(pending.lastStep.isNotBlank()) Text("Last step: ${pending.lastStep}",style=MaterialTheme.typography.bodySmall)
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                             Button(enabled=!busy && !accountBusy,onClick={ gateway=pending.address; showAdd=true }) { Text("Continue linking") }
                             OutlinedButton(enabled=!busy && !accountBusy,onClick={ forgetPending(pending.address) }) { Text("Remove") }
                         }
+                        TextButton(enabled=!busy && !accountBusy,onClick={ pendingCheck++ }) { Text("Check again") }
                     }
                 }
             }

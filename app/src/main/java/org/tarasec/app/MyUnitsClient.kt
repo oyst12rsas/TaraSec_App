@@ -8,6 +8,8 @@ import java.net.URL
 import java.net.URLEncoder
 import java.util.UUID
 
+data class PendingCheck(val name: String, val status: String, val approved: Boolean = false)
+
 data class LinkedUnit(val key: String, val gateway: String, val gatewayId: String, val unitId: Long, val ownerId: Long?, val name: String, val token: String, val identityApi: String = ServiceDiscovery.central.identity, val scope: String = "single_unit_read_only", val serviceNodeId: String = "") {
     override fun toString() = "LinkedUnit(key=$key, token=omitted)"
 }
@@ -111,6 +113,25 @@ object MyUnitsClient {
         val approval=URI(reply.getString("approval_url")); val provider=URI(services.identity)
         require(reply.getString("gateway_id")==meta.getString("gateway_id") && Regex("[a-f0-9]{32}").matches(id) && Regex("[A-F0-9]{8}").matches(reply.getString("confirmation_code")) && approval.scheme=="https" && approval.host==provider.host && approval.port==provider.port && approval.rawUserInfo==null && approval.path==provider.path.trimEnd('/')+"/app-node-approve.php" && approval.query=="request=$id" && Regex("key=[a-f0-9]{64}").matches(approval.fragment.orEmpty())) { "Unexpected approval service reply" }
         return reply
+    }
+
+    /**
+     * Where linking to an entered address stands, for its card in My units. Each step is
+     * checked in order and the first one that is not done is reported, with the reason.
+     * Throws with the connection problem when the node does not answer.
+     */
+    fun checkPending(context: Context, accountId: Long?, input: String): PendingCheck {
+        val meta = gatewayMetadata(context, input)
+        val name = meta.optString("name")
+        val nodeServices = ServiceDiscovery.parse(meta.getJSONObject("account_services"))
+        val services = ServiceDiscovery.selected(context)
+        if (nodeServices != services)
+            return PendingCheck(name, "Reachable. It uses the account service at ${URI(nodeServices.identity).host}: tap Continue linking to sign in there.")
+        if (accountId == null || SubscriberAccountClient.storedToken(context) == null)
+            return PendingCheck(name, "Reachable. Sign in with Google to link it: tap Continue linking.")
+        val reply = accountRequest(context, services.identity, meta.getString("service_node_id"), accountId, "list")
+        return if (reply.optBoolean("approved")) PendingCheck(name, "Approved. Finishing the link…", approved = true)
+        else PendingCheck(name, "Reachable and signed in, not approved yet. Tap Continue linking, then Request app link, and approve the code shown.")
     }
 
     fun sync(context: Context, accountId: Long, input: String): List<LinkedUnit> {

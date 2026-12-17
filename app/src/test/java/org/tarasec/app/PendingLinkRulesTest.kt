@@ -34,6 +34,17 @@ class PendingLinkRulesTest {
         assertEquals(listOf(PendingLink("100.68.67.5")), PendingLinkRules.visible(list, listOf("http://100.68.126.0"), origin))
     }
 
+    @Test fun aStepOutcomeIsKeptOnTheEntry() {
+        val list = PendingLinkRules.note(PendingLinkRules.add(emptyList(), "100.68.126.0", "dbserver1"), "100.68.126.0/", "Request created")
+        assertEquals(listOf(PendingLink("100.68.126.0", "dbserver1", "Request created")), list)
+        assertEquals("Request created", PendingLinkRules.add(list, "100.68.126.0").single().lastStep)
+    }
+
+    @Test fun aStepOutcomeForAnUnlistedAddressIsIgnored() {
+        val list = PendingLinkRules.add(emptyList(), "10.0.0.1")
+        assertEquals(list, PendingLinkRules.note(list, "10.0.0.2", "failed"))
+    }
+
     @Test fun theListIsBounded() {
         var list = emptyList<PendingLink>()
         repeat(PendingLinkRules.MAX + 5) { list = PendingLinkRules.add(list, "10.0.0.$it") }

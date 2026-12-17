@@ -14,6 +14,11 @@ An address entered under **Add a unit or server** is saved as soon as you press
 **Continue** and listed under **Not linked yet** until it is linked or you tap
 **Remove**, even if sign-in, approval or the node itself is not ready yet.
 **Continue linking** reopens the step with that address.
+Each entry shows its current status, checked whenever My units opens and on
+**Check again**: whether the node answers (or the connection error), whether you
+are signed in to its account service, and whether the link is approved. An
+approved link is finished automatically. **Last step** keeps the outcome of the
+most recent linking step for that address, including errors, for debugging.
 
 The gateway must serve HTTPS with a trusted certificate, identify each unit
 unambiguously from a recent canonical local address, and have its Google origin
