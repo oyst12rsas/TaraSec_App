@@ -429,6 +429,7 @@ private fun SubscriberHome(
                     TaraMenuDestination.AI_ASSISTANCE,
                     TaraMenuDestination.RESEARCH,
                     TaraMenuDestination.SETUP_HOTSPOTS -> openConsole(destination)
+                    TaraMenuDestination.BOT_SETUP -> Unit
                     TaraMenuDestination.CONTRIBUTE -> Unit
                 }
             }
