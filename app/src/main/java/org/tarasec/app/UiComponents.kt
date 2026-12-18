@@ -81,7 +81,8 @@ enum class TaraMenuDestination {
     AI_ASSISTANCE, // Retained for existing intents; accessed inside node management.
     CONTRIBUTE,
     RESEARCH,
-    SETUP_HOTSPOTS
+    SETUP_HOTSPOTS,
+    BOT_SETUP
 }
 
 const val UNIT_MANAGEMENT_KEY_EXTRA = "org.tarasec.app.UNIT_MANAGEMENT_KEY"
@@ -98,7 +99,8 @@ private val taraMenuItems = listOf(
     TaraMenuDestination.FIND_INTERNET to "Find Internet access",
     TaraMenuDestination.SECURITY_DEMO to "Security Demo",
     TaraMenuDestination.CONTRIBUTE to "Contribute / TaraSec AI",
-    TaraMenuDestination.RESEARCH to "Research"
+    TaraMenuDestination.RESEARCH to "Research",
+    TaraMenuDestination.BOT_SETUP to "Setup"
 )
 
 @Composable
@@ -118,7 +120,9 @@ fun TaraHamburgerMenu(onSelect: (TaraMenuDestination) -> Unit) {
                     text = { Text(label) },
                     onClick = {
                         expanded = false
-                        if (destination == TaraMenuDestination.CONTRIBUTE) {
+                        if (destination == TaraMenuDestination.BOT_SETUP) {
+                            context.startActivity(Intent(context, BotSetupActivity::class.java))
+                        } else if (destination == TaraMenuDestination.CONTRIBUTE) {
                             context.startActivity(Intent(context, ContributeActivity::class.java))
                         } else {
                             onSelect(destination)
