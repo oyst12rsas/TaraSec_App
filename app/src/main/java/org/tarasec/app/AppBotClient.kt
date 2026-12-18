@@ -13,10 +13,13 @@ object AppBotClient {
     private const val KEY_CCC = "ccc_address"
     private const val KEY_ID = "bot_id"
     private const val KEY_ACTIVE = "active"
+    private const val KEY_NICKNAME = "nickname"
     private const val CREDENTIAL_KEY = "app-bot-token-v1"
 
     fun address(context: Context): String = prefs(context).getString(KEY_CCC, "").orEmpty()
     fun saveAddress(context: Context, value: String) { prefs(context).edit().putString(KEY_CCC, value.trim()).apply() }
+    fun nickname(context: Context): String = prefs(context).getString(KEY_NICKNAME, "").orEmpty()
+    fun saveNickname(context: Context, value: String) { prefs(context).edit().putString(KEY_NICKNAME, value.take(40)).apply() }
     fun isActive(context: Context): Boolean = prefs(context).getBoolean(KEY_ACTIVE, false)
     fun setActive(context: Context, active: Boolean) { prefs(context).edit().putBoolean(KEY_ACTIVE, active).apply() }
 
@@ -58,6 +61,7 @@ object AppBotClient {
                 put("token", token)
                 put("request_id", requestId)
                 put("action", action)
+                put("nickname", nickname(context).trim())
             }.toString().toByteArray(Charsets.UTF_8)
             connection.outputStream.use { it.write(body) }
             val code = connection.responseCode
