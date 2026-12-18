@@ -3,12 +3,20 @@ package org.tarasec.app
 import android.content.Context
 import org.json.JSONObject
 import java.net.HttpURLConnection
+import java.io.IOException
 import java.net.URL
 import java.util.UUID
 
-data class AppBotReply(val taggingStatus: String, val requestCount: Int, val sourceIp: String)
+data class AppBotReply(
+    val taggingStatus: String,
+    val requestCount: Int,
+    val sourceIp: String,
+    val commandId: String? = null
+)
 
 object AppBotClient {
+    private class GatewayUnavailableException : Exception()
+    private class GatewayRejectedException : Exception()
     private const val PREFS = "tarasec_app_bot_v1"
     private const val KEY_CCC = "ccc_address"
     private const val KEY_ID = "bot_id"
@@ -41,7 +49,13 @@ object AppBotClient {
     fun poll(context: Context, address: String): AppBotReply = send(context, address, "poll")
     fun deactivate(context: Context, address: String): AppBotReply = send(context, address, "deactivate")
 
-    private fun send(context: Context, address: String, action: String): AppBotReply {
+    private fun send(
+        context: Context,
+        address: String,
+        action: String,
+        commandId: String? = null,
+        commandResult: String? = null
+    ): AppBotReply {
         val endpoint = endpoint(address)
         val (id, token) = identity(context)
         val requestId = UUID.randomUUID().toString()
@@ -62,6 +76,8 @@ object AppBotClient {
                 put("request_id", requestId)
                 put("action", action)
                 put("nickname", nickname(context).trim())
+                if (commandId != null) put("command_id", commandId)
+                if (commandResult != null) put("command_result", commandResult)
             }.toString().toByteArray(Charsets.UTF_8)
             connection.outputStream.use { it.write(body) }
             val code = connection.responseCode
@@ -79,8 +95,74 @@ object AppBotClient {
             return AppBotReply(
                 taggingStatus = json.optString("tagging_status", "unknown"),
                 requestCount = json.optInt("request_count", 0),
-                sourceIp = json.optString("source_ip", "")
+                sourceIp = json.optString("source_ip", ""),
+                commandId = json.optJSONObject("command")
+                    ?.takeIf { it.optString("action") == "clear_demo_tag" }
+                    ?.optString("id")
+                    ?.takeIf { it.isNotBlank() }
             )
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /** Executes only the app's own demo/test-tag cleanup on the active Wi-Fi gateway. */
+    fun processPendingCommand(context: Context, address: String, reply: AppBotReply): String? {
+        val commandId = reply.commandId ?: return null
+        val result = try {
+            clearOwnDemoTag(context)
+            "applied"
+        } catch (_: GatewayUnavailableException) {
+            "gateway_unavailable"
+        } catch (_: Exception) {
+            "gateway_rejected"
+        }
+        // The CCC request is authenticated by this bot's enrollment token.
+        // A lost acknowledgement is safe: clear-own-demo-tag is idempotent.
+        send(context, address, "ack", commandId, result)
+        return if (result == "applied") {
+            "CCC request applied: this phone's demo/test tag was cleared on its connected Wi-Fi gateway."
+        } else {
+            "CCC requested a test-tag clear, but the Wi-Fi gateway did not confirm it ($result)."
+        }
+    }
+
+    private fun clearOwnDemoTag(context: Context) {
+        val base = LocalGateway.baseUrl(context)
+            ?: throw GatewayUnavailableException()
+        val body = "infected=0&demo=1&severity=0"
+        val clear = gatewayRequest("$base/script/appInfectionControl.php", "POST", body)
+        if (!clear.optBoolean("ok", false) || !clear.optBoolean("demo", false)) {
+            throw GatewayRejectedException()
+        }
+        val state = gatewayRequest("$base/script/appLocalInfection.php", "GET")
+        if (!state.optBoolean("ok", false) || state.optBoolean("infected", true)) {
+            throw GatewayRejectedException()
+        }
+    }
+
+    private fun gatewayRequest(endpoint: String, method: String, body: String? = null): JSONObject {
+        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 6_000
+            readTimeout = 6_000
+            setRequestProperty("Accept", "application/json")
+            if (body != null) {
+                doOutput = true
+                setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+            }
+        }
+        try {
+            if (body != null) connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val json = runCatching { JSONObject(response) }.getOrNull()
+                ?: throw GatewayRejectedException()
+            if (code !in 200..299) throw GatewayRejectedException()
+            return json
+        } catch (e: IOException) {
+            throw GatewayUnavailableException()
         } finally {
             connection.disconnect()
         }
