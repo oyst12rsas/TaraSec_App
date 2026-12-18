@@ -53,6 +53,7 @@ private fun BotSetupScreen(onBack: () -> Unit) {
     var requestCount by remember { mutableStateOf(0) }
     var taggingStatus by remember { mutableStateOf("unknown") }
     var sourceIp by remember { mutableStateOf("") }
+    var gatewayClient by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
 
@@ -75,6 +76,7 @@ private fun BotSetupScreen(onBack: () -> Unit) {
                 result.onSuccess {
                     taggingStatus = it.taggingStatus
                     sourceIp = it.sourceIp
+                    gatewayClient = listOf(it.gatewayAddress, it.gatewayClientIp).filter { value -> value.isNotBlank() }.joinToString(" / ")
                     val commandMessage = withContext(Dispatchers.IO) {
                         AppBotClient.processPendingCommand(context.applicationContext, cccAddress, it)
                     }
@@ -104,6 +106,7 @@ private fun BotSetupScreen(onBack: () -> Unit) {
                 active = true
                 taggingStatus = it.taggingStatus
                 sourceIp = it.sourceIp
+                gatewayClient = listOf(it.gatewayAddress, it.gatewayClientIp).filter { value -> value.isNotBlank() }.joinToString(" / ")
                 message = "Bot enabled with your consent. No commands or password attempts are sent."
             }.onFailure { message = it.message ?: "Could not activate the bot." }
             busy = false
@@ -124,6 +127,7 @@ private fun BotSetupScreen(onBack: () -> Unit) {
             result.onSuccess {
                 taggingStatus = it.taggingStatus
                 sourceIp = it.sourceIp
+                gatewayClient = listOf(it.gatewayAddress, it.gatewayClientIp).filter { value -> value.isNotBlank() }.joinToString(" / ")
                 message = "Bot deactivated. It will not poll until you enable it again."
             }.onFailure { message = "Bot is off on this phone. CCC confirmation failed: ${it.message ?: "unknown error"}" }
             busy = false
@@ -169,8 +173,9 @@ private fun BotSetupScreen(onBack: () -> Unit) {
             Text(if (active) "Bot enabled (polling only on this screen)" else "Enable bot and start polling")
         }
         Text("Requests sent this session: $requestCount", style = MaterialTheme.typography.titleMedium)
-        Text("Gateway tagging: ${taggingStatus.replaceFirstChar { it.uppercase() }}", style = MaterialTheme.typography.titleMedium)
-        if (sourceIp.isNotBlank()) Text("CCC observed source: $sourceIp", style = MaterialTheme.typography.bodySmall)
+        Text("Gateway reported tagging: ${taggingStatus.replaceFirstChar { it.uppercase() }}", style = MaterialTheme.typography.titleMedium)
+        if (gatewayClient.isNotBlank()) Text("Wi-Fi gateway / phone IP: $gatewayClient", style = MaterialTheme.typography.bodySmall)
+        if (sourceIp.isNotBlank()) Text("CCC observed source (may be NAT): $sourceIp", style = MaterialTheme.typography.bodySmall)
         if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
     }
 }
