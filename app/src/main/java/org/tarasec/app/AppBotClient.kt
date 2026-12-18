@@ -65,7 +65,10 @@ object AppBotClient {
             val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             if (code !in 200..299) {
                 val message = runCatching { JSONObject(response).optString("error") }.getOrNull()
-                throw IllegalStateException(message?.takeIf { it.isNotBlank() } ?: "CCC returned HTTP $code")
+                val detail = if (code == HttpURLConnection.HTTP_NOT_FOUND)
+                    "This IP doesn't seem to be a valid TaraSec CCC, or its app bot API isn't installed yet."
+                else message?.takeIf { it.isNotBlank() } ?: "CCC returned HTTP $code"
+                throw IllegalStateException(detail)
             }
             val json = JSONObject(response)
             if (!json.optBoolean("ok")) throw IllegalStateException(json.optString("error", "CCC request failed"))
