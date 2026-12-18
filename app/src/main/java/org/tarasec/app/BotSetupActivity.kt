@@ -47,6 +47,7 @@ private fun BotSetupScreen(onBack: () -> Unit) {
     val lifecycle = (context as ComponentActivity).lifecycle
     val scope = rememberCoroutineScope()
     var cccAddress by remember { mutableStateOf(AppBotClient.address(context)) }
+    var nickname by remember { mutableStateOf(AppBotClient.nickname(context)) }
     var active by remember { mutableStateOf(AppBotClient.isActive(context)) }
     var foreground by remember { mutableStateOf(lifecycle.currentState == Lifecycle.State.RESUMED) }
     var requestCount by remember { mutableStateOf(0) }
@@ -140,6 +141,19 @@ private fun BotSetupScreen(onBack: () -> Unit) {
             label = { Text("CCC IP address") },
             singleLine = true,
             enabled = !active && !busy,
+            modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(
+            value = nickname,
+            onValueChange = { value ->
+                if (value.length <= 40) {
+                    nickname = value
+                    AppBotClient.saveNickname(context, value)
+                }
+            },
+            label = { Text("Bot nickname") },
+            supportingText = { Text("Shown on the CCC pentest status page; up to 40 characters.") },
+            singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
