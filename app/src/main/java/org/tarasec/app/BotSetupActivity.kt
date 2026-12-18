@@ -75,7 +75,11 @@ private fun BotSetupScreen(onBack: () -> Unit) {
                 result.onSuccess {
                     taggingStatus = it.taggingStatus
                     sourceIp = it.sourceIp
-                    message = "Connected to CCC. Polling every 15 seconds while this screen is open."
+                    val commandMessage = withContext(Dispatchers.IO) {
+                        AppBotClient.processPendingCommand(context.applicationContext, cccAddress, it)
+                    }
+                    message = commandMessage
+                        ?: "Connected to CCC. Polling every 15 seconds while this screen is open."
                 }.onFailure {
                     taggingStatus = "unknown"
                     message = it.message ?: "CCC request failed."
