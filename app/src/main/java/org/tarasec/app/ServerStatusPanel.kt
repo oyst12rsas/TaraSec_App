@@ -63,16 +63,8 @@ private fun localPhoneIpv4Addresses(): Set<String> = try {
     emptySet()
 }
 
-private enum class DotState { GREEN, YELLOW, RED }
-
-private fun intervalDot(value: Double?, ok: Double, error: Double): DotState {
-    if (value == null) return DotState.YELLOW
-    return when {
-        value <= ok -> DotState.GREEN
-        value < error -> DotState.YELLOW
-        else -> DotState.RED
-    }
-}
+private fun intervalDot(value: Double?, ok: Double, error: Double): DotState =
+    StatusDotRules.intervalDot(value, ok, error)
 
 private fun boolDot(status: JSONObject, field: String): DotState = when {
     !status.has(field) -> DotState.YELLOW
@@ -99,15 +91,15 @@ private fun statusDots(site: StatusSite): List<DotState> {
     dots += boolDot(j, "knl")
     dots += boolDot(j, "lnk")
     dots += boolDot(j, "cron")
-    dots += intervalDot(if (j.has("dmesg")) j.optDouble("dmesg") else null, 60.0, 130.0)
-    dots += intervalDot(if (j.has("trfc")) j.optDouble("trfc") else null, 60.0, 130.0)
-    dots += intervalDot(if (j.has("sqlThrds")) j.optDouble("sqlThrds") else null, 12.0, 25.0)
+    dots += StatusDotRules.kernelLog(j).state
+    dots += intervalDot(StatusDotRules.number(j, "trfc"), 60.0, 130.0)
+    dots += intervalDot(StatusDotRules.number(j, "sqlThrds"), 12.0, 25.0)
     dots += if (j.has("bootReq")) if (j.optInt("bootReq") == 1) DotState.RED else DotState.GREEN else DotState.YELLOW
 
     val updates = j.optString("updates", "").split(';')
     dots += if (updates.isNotEmpty() && updates[0].toDoubleOrNull() != null) intervalDot(updates[0].toDouble(), 15.0, 30.0) else DotState.YELLOW
     dots += if (updates.size > 1 && updates[1].toDoubleOrNull() != null) intervalDot(updates[1].toDouble(), 0.0, 1.0) else DotState.YELLOW
-    dots += intervalDot(if (j.has("lstUp")) j.optDouble("lstUp") else null, 7.0 * 86400.0, 30.0 * 86400.0)
+    dots += intervalDot(StatusDotRules.number(j, "lstUp"), 7.0 * 86400.0, 30.0 * 86400.0)
 
     val loads = j.optString("ld", "").trim().split(Regex("\\s+")).mapNotNull { it.toDoubleOrNull() }
     dots += if (loads.isNotEmpty()) intervalDot(loads.take(2).maxOrNull(), 0.7, 2.0) else DotState.YELLOW
@@ -126,12 +118,9 @@ private fun statusDots(site: StatusSite): List<DotState> {
         intervalDot(if (total > 0) (total - free) * 100.0 / total else 100.0, 80.0, 95.0)
     } else DotState.YELLOW
 
-    dots += if (j.has("rsyslog")) {
-        val v = j.optString("rsyslog")
-        if (v.contains("log:1") && v.contains("rsyslog:active") && v.contains("setup:")) DotState.GREEN else DotState.RED
-    } else DotState.YELLOW
-    dots += if (j.has("srvcNtOk")) if (j.optString("srvcNtOk").isBlank()) DotState.GREEN else DotState.RED else DotState.YELLOW
-    dots += intervalDot(if (j.has("usr")) j.optDouble("usr") else null, 1.0, 3.0)
+    dots += StatusDotRules.systemLogging(j).state
+    dots += if (j.has("srvcNtOk") && !j.isNull("srvcNtOk")) if (j.optString("srvcNtOk").isBlank()) DotState.GREEN else DotState.RED else DotState.YELLOW
+    dots += intervalDot(StatusDotRules.number(j, "usr"), 1.0, 3.0)
     return dots
 }
 
@@ -147,17 +136,17 @@ private fun Dot(state: DotState) {
 
 @Composable
 private fun SiteStatusDots(site: StatusSite) {
-    val labels = listOf("Report age", "TaraKernel", "TaraLink", "Scheduled tasks", "Kernel log age", "Traffic report age", "SQL threads", "Reboot requested", "Available updates", "Security updates", "Last update age", "System load", "Disk usage", "Memory usage", "System logging", "Unhealthy services", "Active users")
+    val labels = listOf("Report age", "TaraKernel", "TaraLink", "Scheduled tasks", "Kernel log collection", "Traffic report age", "SQL threads", "Reboot requested", "Available updates", "Security updates", "Last update age", "System load", "Disk usage", "Memory usage", "System logging", "Unhealthy services", "Active users")
     val j = site.status
     val updates = j.optString("updates").split(';')
     val values = listOf(
         site.secondsSince?.let { "$it seconds" } ?: "Unknown",
         j.optString("knl", "Unknown"), j.optString("lnk", "Unknown"), j.optString("cron", "Unknown"),
-        j.optString("dmesg", "Unknown"), j.optString("trfc", "Unknown"), j.optString("sqlThrds", "Unknown"),
+        StatusDotRules.kernelLog(j).text, j.optString("trfc", "Unknown"), j.optString("sqlThrds", "Unknown"),
         j.optString("bootReq", "Unknown"), updates.getOrNull(0).orEmpty(), updates.getOrNull(1).orEmpty(),
         j.optString("lstUp", "Unknown"), j.optString("ld", "Unknown"), j.optString("df", "Unknown"),
-        j.optString("mem", "Unknown"), j.optString("rsyslog", "Unknown"),
-        j.optString("srvcNtOk", "Unknown").ifBlank { "None" }, j.optString("usr", "Unknown")
+        j.optString("mem", "Unknown"), StatusDotRules.systemLogging(j).text,
+        (if (j.isNull("srvcNtOk")) "Unknown" else j.optString("srvcNtOk", "Unknown").ifBlank { "None" }), j.optString("usr", "Unknown")
     )
     statusDots(site).forEachIndexed { index, state ->
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
