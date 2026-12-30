@@ -4,7 +4,7 @@ TaraSec App is the primary mobile implementation and source of truth for TaraSec
 
 ## Development order
 
-New features, protocol changes, security improvements, and behavioural fixes are implemented and validated in this repository first. Platform-specific versions, including [TaraSec for iOS](https://github.com/oyst12rsas/tarasec_iOS), are then updated to preserve the same API contracts and behaviour.
+New features, protocol changes, security improvements, and behavioural fixes are implemented and validated in this repository first. Platform-specific versions, including the iPhone app in [`ios/`](ios/README.md), are then updated to preserve the same API contracts and behaviour.
 
 ## Build
 

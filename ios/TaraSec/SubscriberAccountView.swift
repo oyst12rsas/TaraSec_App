@@ -48,6 +48,16 @@ struct SubscriberAccountView: View {
                         }
                     }
                 } else {
+                    if client.hasStoredSession() {
+                        Section {
+                            Text("You are still signed in, but your account could not be loaded.")
+                            Button("Try again") { Task { await refresh() } }.disabled(loading)
+                            Button("Sign out", role: .destructive) {
+                                client.signOut()
+                                status = "Signed out."
+                            }
+                        }
+                    }
                     Section("Global TaraSec sign in") {
                         Text("Sign in with a global identity. This grants subscriber access only; node-management approval remains local.")
                             .font(.caption)
@@ -75,15 +85,13 @@ struct SubscriberAccountView: View {
             .safeAreaInset(edge: .top, spacing: 0) { MaintenanceNotice() }
             .navigationTitle("TaraSec")
             .task {
-                if client.account == nil && client.hasStoredSession() {
+                if client.account == nil && client.pendingIdentityCode == nil && client.hasStoredSession() {
                     await refresh()
                 }
             }
-            .onOpenURL { url in
-                guard url.scheme == "tarasec", url.host == "identity",
-                      let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-                      let code = components.queryItems?.first(where: { $0.name == "code" })?.value else { return }
-                Task { await exchangeIdentityCode(code) }
+            .task(id: client.pendingIdentityCode) {
+                // A separate task, because taking the code cancels this one.
+                if let code = client.takeIdentityCode() { Task { await exchangeIdentityCode(code) } }
             }
         }
     }
@@ -126,7 +134,7 @@ struct SubscriberAccountView: View {
             try await client.refresh()
             status = "Global TaraSec account connected."
         } catch {
-            client.signOut()
+            // The client signs out only when the server rejects the session.
             status = error.localizedDescription
         }
     }
