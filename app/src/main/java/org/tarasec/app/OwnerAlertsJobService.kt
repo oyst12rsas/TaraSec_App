@@ -4,7 +4,7 @@ import android.app.job.JobParameters
 import android.app.job.JobService
 import kotlin.concurrent.thread
 
-/** Runs the 15-minute owner alert check scheduled by [OwnerAlerts.schedule]. */
+/** Runs the owner alert checks scheduled by [OwnerAlerts]. */
 class OwnerAlertsJobService : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         thread(name = "owner-alerts") {

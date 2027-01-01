@@ -58,6 +58,8 @@ class ManagedServerActivity : ComponentActivity() {
         var keyCode by remember { mutableStateOf("") }
         var answered by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
         var sending by remember { mutableStateOf(false) }
+        var testing by remember { mutableStateOf(false) }
+        var testResult by remember { mutableStateOf("") }
         val scope = rememberCoroutineScope()
 
         LaunchedEffect(run) {
@@ -110,6 +112,26 @@ class ManagedServerActivity : ComponentActivity() {
             operations?.let { ServerOperationsPanel(it, keyCode, answered, sending || checking, ::decide) }
             if (operationsProblem.isNotEmpty()) Text(operationsProblem, color = MaterialTheme.colorScheme.error)
             Button(enabled = !checking, onClick = { run++ }) { Text("Check status") }
+            Text("Warnings on this phone", style = MaterialTheme.typography.titleMedium)
+            Text("The app checks this server about every 15 minutes, also when it is closed, and makes a sound when something fails. " +
+                "The phone must be able to reach the server, for example through the VPN.", style = MaterialTheme.typography.bodyMedium)
+            AlertReadiness()
+            Button(enabled = !testing, onClick = {
+                testing = true
+                testResult = ""
+                scope.launch {
+                    val sent = withContext(Dispatchers.IO) { runCatching {
+                        // The first check of a new server only notes where its alerts are, so it must come before the test.
+                        OwnerAlerts.checkAll(applicationContext)
+                        ManagedServers.testAlert(applicationContext, server)
+                    } }
+                    if (sent.isSuccess) OwnerAlerts.scheduleTestCheck(applicationContext)
+                    testResult = sent.exceptionOrNull()?.let { it.message ?: "No test alert was sent." }
+                        ?: "Sent. Lock the phone: it should make a sound in about two minutes."
+                    testing = false
+                }
+            }) { Text("Send test alert") }
+            if (testResult.isNotEmpty()) Text(testResult)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = { newName = name }) { Text("Name") }
                 TextButton(onClick = { removing = true }) { Text("Remove from phone") }
