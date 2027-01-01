@@ -11,7 +11,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
@@ -33,8 +35,12 @@ import javax.net.ssl.X509TrustManager
  * signed-in dashboard. It carries the feed URL, a device token and the SHA-256
  * pin of the server certificate, so a self-signed NetBird ingress is trusted
  * for this feed only.
+ *
+ * Servers added under My units are sources by themselves ([managed]): they have the
+ * same feed, and the access this phone got when it was connected is enough.
  */
-data class AlertSource(val name: String, val url: String, val pin: String, val lastId: Long = 0)
+data class AlertSource(val name: String, val url: String, val pin: String, val lastId: Long = 0,
+                       val managed: Boolean = false)
 
 data class OwnerAlert(val id: Long, val time: String, val level: String, val title: String, val text: String,
                       val source: String = "")
@@ -69,6 +75,12 @@ object OwnerAlertRules {
     fun pinOf(certificateDer: ByteArray): String =
         "sha256/" + Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(certificateDer))
 
+    /** Paired feeds plus the servers from My units. A server connected both ways is checked once. */
+    fun allSources(paired: List<AlertSource>, servers: List<ManagedServer>, positions: Map<String, Long>): List<AlertSource> =
+        paired + servers.map { AlertSource(it.name, it.url + "/notifications", it.pin, managed = true) }
+            .filter { server -> paired.none { it.url.equals(server.url, ignoreCase = true) } }
+            .map { it.copy(lastId = positions[it.url] ?: -1) }
+
     /** New alerts in feed order. The first check after pairing only records the position, without alerting. */
     fun newAlerts(source: AlertSource, items: List<OwnerAlert>, latest: Long): Pair<List<OwnerAlert>, Long> {
         val fresh = items.filter { it.id > source.lastId }.sortedBy { it.id }
@@ -81,13 +93,25 @@ object OwnerAlerts {
     const val CHANNEL = "owner_alerts"
     private const val PREFS = "tarasec_owner_alerts_v1"
     private const val JOB_ID = 4711
+    private const val TEST_JOB_ID = 4712
+    private val checking = Any()        // held during network I/O, so never take it on the main thread
     private const val HISTORY = 50
 
     // ---- storage -------------------------------------------------------------------------------
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-    private fun tokenKey(source: AlertSource) = "owner-alerts:" + source.url
+    private fun tokenKey(source: AlertSource) =
+        if (source.managed) ManagedServers.tokenKey(source.url.removeSuffix("/notifications")) else "owner-alerts:" + source.url
 
-    fun sources(context: Context): List<AlertSource> {
+    /** Every server this phone gets alerts from. */
+    fun sources(context: Context): List<AlertSource> =
+        OwnerAlertRules.allSources(pairedSources(context), ManagedServers.load(context), positions(context))
+
+    private fun positions(context: Context): Map<String, Long> {
+        val saved = JSONObject(prefs(context).getString("managed", "{}") ?: "{}")
+        return saved.keys().asSequence().associateWith { saved.getLong(it) }
+    }
+
+    private fun pairedSources(context: Context): List<AlertSource> {
         val array = JSONArray(prefs(context).getString("sources", "[]"))
         return (0 until array.length()).map { i ->
             val o = array.getJSONObject(i)
@@ -107,20 +131,30 @@ object OwnerAlerts {
         // lastId -1 marks a new source: its first check records the position without alerting on old messages.
         val source = pairing.source.copy(lastId = -1)
         SecureCredentialStore.put(context, tokenKey(source), pairing.token)
-        saveSources(context, sources(context).filter { it.url != source.url } + source)
-        schedule(context)
+        saveSources(context, pairedSources(context).filter { it.url != source.url } + source)
+        ensureScheduled(context)
     }
 
     /** True if this exact link (same server and token) is already set up. */
     fun isPaired(context: Context, pairing: AlertPairing): Boolean =
-        sources(context).any { it.url == pairing.source.url } &&
+        pairedSources(context).any { it.url == pairing.source.url } &&
             SecureCredentialStore.get(context, tokenKey(pairing.source)) == pairing.token
 
     fun remove(context: Context, source: AlertSource) {
-        saveSources(context, sources(context).filter { it.url != source.url })
-        if (sources(context).isEmpty()) {
-            (context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler).cancel(JOB_ID)
-        }
+        saveSources(context, pairedSources(context).filter { it.url != source.url })
+        ensureScheduled(context)
+    }
+
+    /** A server connected again under My units starts at its newest alert, like a new one. */
+    fun forgetManaged(context: Context, serverUrl: String) {
+        synchronized(this) { savePositions(context, positions(context) - (serverUrl + "/notifications")) }
+        ensureScheduled(context)
+    }
+
+    private fun savePositions(context: Context, positions: Map<String, Long>) {
+        val saved = JSONObject()
+        positions.forEach { (url, id) -> saved.put(url, id) }
+        prefs(context).edit().putString("managed", saved.toString()).apply()
     }
 
     fun history(context: Context): List<OwnerAlert> {
@@ -143,7 +177,23 @@ object OwnerAlerts {
     }
 
     // ---- scheduling ----------------------------------------------------------------------------
-    fun schedule(context: Context) {
+    /** Keeps the 15-minute check running exactly while there is a server to check. Safe to call often. */
+    fun ensureScheduled(context: Context) {
+        val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
+        if (sources(context).isEmpty()) scheduler.cancel(JOB_ID)
+        else if (scheduler.getPendingJob(JOB_ID) == null) schedule(context)     // rescheduling would restart the 15 minutes
+    }
+
+    /** One extra check soon, in the background like the usual one, so a test also works with the phone locked. */
+    fun scheduleTestCheck(context: Context) {
+        val job = JobInfo.Builder(TEST_JOB_ID, ComponentName(context, OwnerAlertsJobService::class.java))
+            .setMinimumLatency(90_000L)                 // the server queues the test within a minute
+            .setOverrideDeadline(150_000L)
+            .build()
+        (context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler).schedule(job)
+    }
+
+    private fun schedule(context: Context) {
         val job = JobInfo.Builder(JOB_ID, ComponentName(context, OwnerAlertsJobService::class.java))
             .setPeriodic(15 * 60 * 1000L)
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
@@ -154,7 +204,10 @@ object OwnerAlerts {
 
     // ---- checking ------------------------------------------------------------------------------
     /** Checks every source once. Returns a short status line per source. Runs network I/O: call off the main thread. */
-    fun checkAll(context: Context): List<String> {
+    fun checkAll(context: Context): List<String> = synchronized(checking) { check(context) }
+
+    // One at a time: the 15-minute check, a test and Check now must not announce the same alert twice.
+    private fun check(context: Context): List<String> {
         val results = mutableListOf<String>()
         val updated = sources(context).map { source ->
             try {
@@ -187,9 +240,14 @@ object OwnerAlerts {
             }
         }
         // Keep sources added or removed while this check ran; only the positions change.
-        saveSources(context, sources(context).map { current ->
-            updated.firstOrNull { it.url == current.url }?.let { current.copy(lastId = it.lastId) } ?: current
+        saveSources(context, pairedSources(context).map { current ->
+            updated.firstOrNull { it.url == current.url && !it.managed }?.let { current.copy(lastId = it.lastId) } ?: current
         })
+        val present = sources(context).filter { it.managed }.map { it.url }.toSet()
+        synchronized(this) {
+            savePositions(context, positions(context) +
+                updated.filter { it.managed && it.url in present && it.lastId >= 0 }.associate { it.url to it.lastId })
+        }
         return results
     }
 
@@ -242,6 +300,23 @@ object OwnerAlerts {
     }
 
     // ---- notifications -------------------------------------------------------------------------
+    /** Why alerts would not be seen or heard on this phone, or null. */
+    fun blocked(context: Context): String? {
+        ensureChannel(context)
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled())
+            return "Notifications are off for TaraSec, so warnings are not shown and make no sound."
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).getNotificationChannel(CHANNEL)
+            if (channel != null && channel.importance < NotificationManager.IMPORTANCE_DEFAULT)
+                return "The notification category \"Action needed\" is off or silent, so warnings make no sound."
+        }
+        return null
+    }
+
+    /** True if Android may hold back the 15-minute check, for hours while the phone lies still. */
+    fun batteryLimited(context: Context): Boolean =
+        !(context.getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(context.packageName)
+
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(CHANNEL, "Action needed", NotificationManager.IMPORTANCE_HIGH).apply {

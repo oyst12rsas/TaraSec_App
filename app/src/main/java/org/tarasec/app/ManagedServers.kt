@@ -79,7 +79,7 @@ object ManagedServers {
     private class Reply(val code: Int, val json: JSONObject, val pin: String)
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-    private fun tokenKey(url: String) = "managed-server:$url"
+    internal fun tokenKey(url: String) = "managed-server:$url"
 
     @Synchronized
     fun load(context: Context): List<ManagedServer> {
@@ -106,6 +106,7 @@ object ManagedServers {
         save(context, load(context).filter { it.url != url })
         SecureCredentialStore.remove(context, tokenKey(url))
         ServerApprovalKey.remove(url)
+        OwnerAlerts.forgetManaged(context, url)
     }
 
     /** The name of the managed server at this address, or null if there is none. Network I/O; sends nothing secret. */
@@ -135,6 +136,7 @@ object ManagedServers {
             val server = ManagedServer(target.url, reply.json.getString("name").take(40), pin)
             SecureCredentialStore.put(context, tokenKey(server.url), token)
             synchronized(this) { save(context, load(context).filter { it.url != server.url } + server) }
+            OwnerAlerts.forgetManaged(context, server.url)      // also starts the background check
             server
         }
     }
@@ -168,6 +170,17 @@ object ManagedServers {
             check(sent.code == 200) { "This phone's approval key could not be sent (HTTP ${sent.code})." }
         }
         result
+    }
+
+    /** Asks the server for a test alert, which comes back through the same feed as a real one. Network I/O. */
+    fun testAlert(context: Context, server: ManagedServer) = explained(context, server.url) {
+        when (val code = call("${server.url}/test-alert", server.pin, token = token(context, server), body = "test=1").code) {
+            200 -> Unit
+            404 -> error("This server needs an upgrade before it can send a test alert.")
+            401 -> error("This phone no longer has access. Add the server again with a new code.")
+            429 -> error("A test alert was sent less than a minute ago.")
+            else -> error("The server answered with HTTP $code. No test alert was sent.")
+        }
     }
 
     /** Sends a signed answer: run, no or never. Network I/O. */

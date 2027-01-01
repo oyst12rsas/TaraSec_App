@@ -52,6 +52,7 @@ class OwnerAlertsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         OwnerAlerts.ensureChannel(this)
+        OwnerAlerts.ensureScheduled(this)
         // A recreated activity (rotation, permission prompt, process restore) still carries the
         // original pairing link; handling it again would ask to add the same source a second time.
         if (savedInstanceState == null) handle(intent)
@@ -112,13 +113,13 @@ class OwnerAlertsActivity : ComponentActivity() {
             Text("Alerts", style = MaterialTheme.typography.headlineSmall)
             Text("Your TaraSec servers tell you here when you need to do something. The app checks every 15 minutes " +
                 "and plays a sound for new messages.", style = MaterialTheme.typography.bodyMedium)
+            if (sources.isNotEmpty()) AlertReadiness()
             if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { checkNow() }, enabled = sources.isNotEmpty()) { Text("Check now") }
             }
             if (sources.isEmpty()) {
-                Text("No sources yet. On the phone, open the server's dashboard pairing page " +
-                    "(for the AI server: /dashboard/pair; for other servers: the page shown by sudo tarasec-server pair) and tap \"Open in TaraSec app\".")
+                Text("No sources yet. Add a server under My units, and its warnings come here by themselves.")
             }
             sources.forEach { source ->
                 Card(Modifier.fillMaxWidth()) {
@@ -126,7 +127,8 @@ class OwnerAlertsActivity : ComponentActivity() {
                         Text(source.name, style = MaterialTheme.typography.titleMedium)
                         Text(source.url, style = MaterialTheme.typography.bodySmall)
                         servers[source.url]?.let { ServerStatusSummary(it) }
-                        OutlinedButton(onClick = { OwnerAlerts.remove(this@OwnerAlertsActivity, source); version++ }) {
+                        if (source.managed) Text("Connected under My units", style = MaterialTheme.typography.bodySmall)
+                        else OutlinedButton(onClick = { OwnerAlerts.remove(this@OwnerAlertsActivity, source); version++ }) {
                             Text("Remove")
                         }
                     }

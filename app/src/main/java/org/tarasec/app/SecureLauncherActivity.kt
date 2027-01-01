@@ -16,6 +16,7 @@ class SecureLauncherActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         executor = ContextCompat.getMainExecutor(this)
+        OwnerAlerts.ensureScheduled(applicationContext)
         authenticate()
     }
 

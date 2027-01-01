@@ -41,6 +41,19 @@ class OwnerAlertRulesTest {
         assertEquals("sha256/ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=", OwnerAlertRules.pinOf("abc".toByteArray()))
     }
 
+    @Test fun serversFromMyUnitsAreSourcesWithoutPairingAgain() {
+        val paired = AlertSource("old", "https://100.68.1.2:8450/notifications", pin, lastId = 9)
+        val both = ManagedServer("https://100.68.1.2:8450", "same server", pin)
+        val known = ManagedServer("https://100.68.1.3:8450", "mail", pin)
+        val new = ManagedServer("https://100.68.1.4:8450", "ai", pin)
+        val all = OwnerAlertRules.allSources(listOf(paired), listOf(both, known, new),
+            mapOf("https://100.68.1.3:8450/notifications" to 7L))
+        assertEquals(listOf("old", "mail", "ai"), all.map { it.name })      // checked once when connected both ways
+        assertEquals(listOf(9L, 7L, -1L), all.map { it.lastId })            // a new one starts at its newest alert
+        assertEquals(listOf(false, true, true), all.map { it.managed })
+        assertEquals("https://100.68.1.4:8450/notifications", all[2].url)
+    }
+
     @Test fun onlyNewerAlertsInOrder() {
         val source = AlertSource("flowise", "https://h/notifications", pin, lastId = 5)
         val items = listOf(7L, 5L, 6L, 3L).map { OwnerAlert(it, "", "action", "t$it", "") }
