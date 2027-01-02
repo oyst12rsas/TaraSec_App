@@ -63,25 +63,51 @@ enum SubscriberAPIError: LocalizedError {
     case invalidResponse
     case service(String)
     case notSignedIn
+    case sessionExpired
 
     var errorDescription: String? {
         switch self {
         case .invalidResponse: return "Invalid response from TaraSec"
         case .service(let message): return message.replacingOccurrences(of: "_", with: " ")
         case .notSignedIn: return "Not signed in"
+        case .sessionExpired: return "Your TaraSec session has ended. Sign in again."
         }
     }
 }
 
 @MainActor
-final class SubscriberAccountClient: ObservableObject {
+final class SubscriberAccountClient: NSObject, ObservableObject {
     static let shared = SubscriberAccountClient()
     private let subscriberBaseURL = URL(string: "https://tarasec.org/api/v1/subscriber")!
     private let identityBaseURL = URL(string: "https://tarasec.org/api/v1/identity")!
-    private let keychainService = "org.tarasec.app.subscriber"
+    private let keychainService: String
+    private let session: URLSession
     private let keychainAccount = "global-subscriber-token"
 
     @Published var account: SubscriberAccount?
+    @Published private(set) var pendingIdentityCode: String?
+
+    init(configuration: URLSessionConfiguration = .ephemeral, keychainService: String = "org.tarasec.app.subscriber") {
+        configuration.timeoutIntervalForRequest = 15
+        configuration.httpShouldSetCookies = false
+        self.keychainService = keychainService
+        // Never forwards the session token or password to another address.
+        session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
+        super.init()
+    }
+
+    func receiveIdentityCallback(_ url: URL) {
+        guard url.scheme == "tarasec", url.host == "identity",
+              let code = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "code" })?.value,
+              !code.isEmpty else { return }
+        pendingIdentityCode = code
+    }
+
+    /// Returns the code once: the server accepts it a single time.
+    func takeIdentityCode() -> String? {
+        defer { if pendingIdentityCode != nil { pendingIdentityCode = nil } }
+        return pendingIdentityCode
+    }
 
     func identityLoginURL(provider: String) throws -> URL {
         guard provider == "google" || provider == "facebook" else {
@@ -140,8 +166,17 @@ final class SubscriberAccountClient: ObservableObject {
         guard let token = loadToken() else { throw SubscriberAPIError.notSignedIn }
         var request = URLRequest(url: subscriberBaseURL.appendingPathComponent("subscriber-account.php"))
         request.setValue(token, forHTTPHeaderField: "X-TaraSec-Subscriber-Token")
-        let data = try await perform(request)
-        account = try JSONDecoder().decode(SubscriberAccount.self, from: data)
+        let data: Data
+        do {
+            data = try await perform(request)
+        } catch SubscriberAPIError.sessionExpired {
+            // Only if the user has not signed in again meanwhile.
+            if loadToken() == token { signOut() }
+            throw SubscriberAPIError.sessionExpired
+        }
+        let refreshed = try JSONDecoder().decode(SubscriberAccount.self, from: data)
+        guard loadToken() == token else { throw SubscriberAPIError.notSignedIn }
+        account = refreshed
     }
 
     func signOut() {
@@ -152,8 +187,11 @@ final class SubscriberAccountClient: ObservableObject {
     func hasStoredSession() -> Bool { loadToken() != nil }
 
     private func perform(_ request: URLRequest) async throws -> Data {
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw SubscriberAPIError.invalidResponse }
+        if http.statusCode == 401 && request.value(forHTTPHeaderField: "X-TaraSec-Subscriber-Token") != nil {
+            throw SubscriberAPIError.sessionExpired
+        }
         if !(200...299).contains(http.statusCode) {
             let reason = (try? JSONDecoder().decode(APIError.self, from: data).reason) ?? "HTTP \(http.statusCode)"
             throw SubscriberAPIError.service(reason)
@@ -202,5 +240,12 @@ final class SubscriberAccountClient: ObservableObject {
             kSecAttrAccount as String: keychainAccount
         ]
         SecItemDelete(query as CFDictionary)
+    }
+}
+
+private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }

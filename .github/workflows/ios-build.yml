@@ -29,15 +29,13 @@ jobs:
         working-directory: ios
         run: xcodegen generate
 
-      - name: Build for iPhone Simulator
+      - name: Build and test in the iPhone Simulator
         working-directory: ios
         run: |
           set -o pipefail
-          xcodebuild \
+          DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPhone"))][-1].udid')
+          xcodebuild test \
             -project TaraSec.xcodeproj \
             -scheme TaraSec \
-            -configuration Debug \
-            -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' \
-            CODE_SIGNING_ALLOWED=NO \
-            build
+            -destination "platform=iOS Simulator,id=$DEVICE" \
+            CODE_SIGN_IDENTITY=-

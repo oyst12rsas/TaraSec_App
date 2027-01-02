@@ -1,9 +1,12 @@
 # TaraSec iPhone subscriber client
 
+This folder is the only maintained copy of the iPhone app. The separate `tarasec_iOS` repository is retired.
+
 This directory starts the iOS subscriber client against the same platform-neutral TaraSec API used by Android.
 
 Current scaffold:
 
+- unlock with Face ID, Touch ID or the device passcode, required again after leaving the app
 - SwiftUI subscriber account view
 - Google/Facebook global identity login plus legacy email/phone password login
 - token storage in the iOS Keychain
@@ -42,7 +45,7 @@ xcodebuild \
   build
 ```
 
-GitHub Actions runs the same unsigned build for every pull request that changes the iOS source. Device installation, TestFlight, and App Store distribution will require an Apple developer team and signing configuration.
+GitHub Actions builds the app and runs its tests in the simulator for every pull request that changes the iOS source. Device installation, TestFlight, and App Store distribution will require an Apple developer team and signing configuration.
 
 The shared endpoints are:
 
