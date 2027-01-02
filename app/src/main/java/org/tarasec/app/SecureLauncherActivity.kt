@@ -2,7 +2,6 @@ package org.tarasec.app
 
 import android.content.Intent
 import android.os.Bundle
-import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
@@ -12,6 +11,7 @@ import java.util.concurrent.Executor
 class SecureLauncherActivity : FragmentActivity() {
     private lateinit var executor: Executor
     private var prompt: BiometricPrompt? = null
+    private var waitingForDeviceLock = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -20,16 +20,17 @@ class SecureLauncherActivity : FragmentActivity() {
         authenticate()
     }
 
-    private fun authenticate() {
-        val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
-            BiometricManager.Authenticators.DEVICE_CREDENTIAL
+    override fun onResume() {
+        super.onResume()
+        // Back from Settings: try again without having to restart the app.
+        if (waitingForDeviceLock && DeviceUnlock.isReady(this)) authenticate()
+    }
 
-        if (BiometricManager.from(this).canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
-            setContentView(android.widget.TextView(this).apply {
-                text = "TaraSec requires a configured device PIN/password/pattern or strong biometric before it can be opened."
-                setPadding(48, 96, 48, 48)
-                textSize = 18f
-            })
+    private fun authenticate() {
+        waitingForDeviceLock = !DeviceUnlock.isReady(this)
+        if (waitingForDeviceLock) {
+            DeviceUnlock.showSetupNeeded(this,
+                "TaraSec can only be opened on a phone with a screen lock. Set up a PIN, password or pattern to continue.")
             return
         }
 
@@ -79,7 +80,7 @@ class SecureLauncherActivity : FragmentActivity() {
         val info = BiometricPrompt.PromptInfo.Builder()
             .setTitle("Unlock TaraSec")
             .setSubtitle("Use fingerprint, face, or your device PIN/password")
-            .setAllowedAuthenticators(authenticators)
+            .setAllowedAuthenticators(DeviceUnlock.authenticators())
             .build()
         prompt?.authenticate(info)
     }

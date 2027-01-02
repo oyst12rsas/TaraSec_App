@@ -7,7 +7,6 @@ import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
@@ -145,17 +144,25 @@ private fun AboutUsScreen() {
 
 class MentalHealthChatActivity : FragmentActivity() {
     private var unlocked = false
+    private var waitingForDeviceLock = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
-            BiometricManager.Authenticators.DEVICE_CREDENTIAL
-        if (BiometricManager.from(this).canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
-            setContentView(android.widget.TextView(this).apply {
-                text = "Set up a device PIN/password/pattern or strong biometric to use Coach."
-                setPadding(48, 96, 48, 48)
-            })
+        unlock()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Back from Settings: try again without having to restart the app.
+        if (waitingForDeviceLock && DeviceUnlock.isReady(this)) unlock()
+    }
+
+    private fun unlock() {
+        waitingForDeviceLock = !DeviceUnlock.isReady(this)
+        if (waitingForDeviceLock) {
+            DeviceUnlock.showSetupNeeded(this,
+                "Coach keeps your conversations private, so this phone needs a screen lock. Set up a PIN, password or pattern to continue.")
             return
         }
         BiometricPrompt(this, ContextCompat.getMainExecutor(this),
@@ -176,7 +183,7 @@ class MentalHealthChatActivity : FragmentActivity() {
         ).authenticate(BiometricPrompt.PromptInfo.Builder()
             .setTitle("Unlock Taransvar Coach")
             .setSubtitle("Use biometrics or your device PIN/password")
-            .setAllowedAuthenticators(authenticators)
+            .setAllowedAuthenticators(DeviceUnlock.authenticators())
             .build())
     }
 
